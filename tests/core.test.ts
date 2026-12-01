@@ -203,6 +203,12 @@ describe('Cinema Gate Core Flows', () => {
     return { status: res.status, body };
   }
 
+  it('reports database readiness without authentication', async () => {
+    const result = await apiFetch('/api/health');
+    assert.equal(result.status, 200);
+    assert.equal(result.body.status, 'ok');
+  });
+
   it('requires authentication for reviews and watchlist mutations', async () => {
     const reviewRes = await apiFetch('/api/films/550/review', {
       method: 'PUT',

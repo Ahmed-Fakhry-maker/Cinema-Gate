@@ -1,0 +1,26 @@
+services:
+  - type: web
+    name: cinema-gate
+    runtime: node
+    plan: starter
+    region: frankfurt
+    numInstances: 1
+    buildCommand: npm ci --include=dev && npm run lint && npm test && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    autoDeployTrigger: checksPass
+    envVars:
+      - key: NODE_VERSION
+        value: 24
+      - key: NODE_ENV
+        value: production
+      - key: DB_PATH
+        value: /var/data/cinema.db
+      - key: FIREBASE_PROJECT_ID
+        value: cinema-gate-a0d5f
+      - key: TMDB_API_KEY
+        sync: false
+    disk:
+      name: cinema-data
+      mountPath: /var/data
+      sizeGB: 1

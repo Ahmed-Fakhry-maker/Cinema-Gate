@@ -107,6 +107,14 @@ export function createApp(
     }),
   );
   app.use(express.json({ limit: '32kb' }));
+  app.get('/api/health', (_req, res) => {
+    try {
+      db.prepare('SELECT 1').get();
+      res.set('Cache-Control', 'no-store').json({ status: 'ok' });
+    } catch {
+      res.status(503).json({ status: 'unavailable' });
+    }
+  });
   app.use(attachAuthUser(db, options?.verifyIdToken ?? createFirebaseVerifier()));
 
   async function ensureFilmRecord(slugOrId: string): Promise<{ dbFilmId: number; tmdbMovie?: TmdbMovieRecord } | null> {
@@ -144,11 +152,6 @@ export function createApp(
       return new Set();
     }
   }
-
-  // Health check
-  app.get('/api/health', (_req, res) => {
-    res.json({ ok: true });
-  });
 
   // Auth: Current user (sign-up/login/logout now happen in the browser via Firebase)
   app.get('/api/auth/me', (req, res) => {

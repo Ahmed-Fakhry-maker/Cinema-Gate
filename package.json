@@ -5,13 +5,14 @@
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
-    "start": "NODE_ENV=production tsx server.ts",
+    "start": "node scripts/start.mjs",
     "build": "vite build",
     "preview": "vite preview",
     "test": "tsx --test tests/core.test.ts",
     "migrate:watchlist": "tsx scripts/migrate-watchlist.ts",
     "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "backup": "node scripts/backup.mjs"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
@@ -40,5 +41,8 @@
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",
     "typescript": "^7.0.2"
+  },
+  "engines": {
+    "node": ">=24.0.0 <25"
   }
 }
