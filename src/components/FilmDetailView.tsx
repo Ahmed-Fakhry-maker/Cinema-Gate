@@ -4,6 +4,7 @@ import { useAuth } from '../context/AuthContext.tsx';
 import { api } from '../lib/api.ts';
 import type { FilmDetail } from '../types/cinema.ts';
 import { FilmPoster } from './FilmPoster.tsx';
+import { FilmTrailer } from './FilmTrailer.tsx';
 import { StarRatingDisplay, StarRatingInput } from './StarRating.tsx';
 
 interface FilmDetailViewProps {
@@ -71,10 +72,10 @@ export function FilmDetailView({ slug, onBack, onFilmChanged }: FilmDetailViewPr
     return counts;
   }, [film]);
 
-  const handleToggleWatchlist = async () => {
+  const handleToggleWatchlist = async (signedIn = Boolean(user)) => {
     if (!film) return;
-    if (!user) {
-      openAuthModal('login', () => void handleToggleWatchlist());
+    if (!signedIn) {
+      openAuthModal('login', () => void handleToggleWatchlist(true));
       return;
     }
     setWatchlistBusy(true);
@@ -248,6 +249,7 @@ export function FilmDetailView({ slug, onBack, onFilmChanged }: FilmDetailViewPr
                 </>
               )}
             </button>
+            {film.trailerKey && <FilmTrailer key={film.trailerKey} videoKey={film.trailerKey} title={film.title} />}
           </div>
 
           <div className="lg:col-span-9 lg:pt-16">

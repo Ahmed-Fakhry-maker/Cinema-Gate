@@ -32,6 +32,7 @@ const MOCK_MOVIES: TmdbMovieRecord[] = [
     tmdbRating: 8.4,
     tmdbVoteCount: 28000,
     cast: [{ id: 819, name: 'Edward Norton', character: 'The Narrator' }],
+    trailerKey: 'dQw4w9WgXcQ',
   },
   {
     tmdbId: 27205,
@@ -78,6 +79,10 @@ function createStubTmdbClient(): TmdbClient {
         throw new TmdbApiError('TMDB_NOT_FOUND', 404, 'Movie not found on TMDB.');
       }
       return found;
+    },
+    async getMovieRecommendations(movieId: number) {
+      const ids = movieId === 550 ? [27205, 101, 103] : [102, 101, 550];
+      return ids.map((tmdbId) => ({ tmdbId, title: `Movie ${tmdbId}`, releaseYear: 2000, posterUrl: '' }));
     },
   };
 }
@@ -160,6 +165,39 @@ describe('TMDB API Client Conventions', () => {
     assert.ok(calls.every((c) => c.headers.accept === 'application/json'));
     assert.ok(calls.every((c) => c.headers.Authorization === 'Bearer eyJhbGciOiJIUzI1NiJ9.mock-v4-token.sig'));
   });
+
+  it('selects an official YouTube trailer and deduplicates concurrent recommendation requests', async () => {
+    let recommendationRequests = 0;
+    const client = createTmdbClient({
+      apiKey: 'test',
+      fetchImpl: async (input) => {
+        const url = new URL(String(input));
+        if (url.pathname.endsWith('/configuration')) return Response.json({});
+        if (url.pathname.endsWith('/recommendations')) {
+          recommendationRequests++;
+          return Response.json({ results: [{ id: 21, title: 'Film' }, { id: 22, title: 'Adult film', adult: true }] });
+        }
+        assert.equal(url.searchParams.get('append_to_response'), 'credits,videos');
+        return Response.json({
+          id: 550,
+          videos: { results: [
+            { site: 'YouTube', type: 'Trailer', key: 'aaaaaaaaaaa' },
+            { site: 'YouTube', type: 'Trailer', official: true, key: 'invalid' },
+            { site: 'YouTube', type: 'Trailer', official: true, key: 'bbbbbbbbbbb' },
+          ] },
+        });
+      },
+    });
+
+    assert.equal((await client.getMovieDetail(550)).trailerKey, 'bbbbbbbbbbb');
+    const [first, second] = await Promise.all([
+      client.getMovieRecommendations(550),
+      client.getMovieRecommendations(550),
+    ]);
+    assert.deepEqual(first.map((movie) => movie.tmdbId), [21]);
+    assert.deepEqual(second, first);
+    assert.equal(recommendationRequests, 1);
+  });
 });
 
 describe('Cinema Gate Core Flows', () => {
@@ -202,6 +240,35 @@ describe('Cinema Gate Core Flows', () => {
     const body = (await res.json()) as Record<string, unknown>;
     return { status: res.status, body };
   }
+
+  it('keeps recommendations private and recomputes them from the latest ratings and watchlist', async () => {
+    const token = 'uid-recommendations|recommendations@cinemagate.example|Reviewer';
+    const getPicks = async () => {
+      const result = await apiFetch('/api/recommendations', { token });
+      assert.equal(result.status, 200);
+      return result.body.recommendations as Array<{ tmdbId: number; reason: string }>;
+    };
+
+    assert.equal((await apiFetch('/api/recommendations')).status, 401);
+    assert.deepEqual(await getPicks(), []);
+    const detail = await apiFetch('/api/films/550');
+    assert.equal((detail.body.film as { trailerKey: string }).trailerKey, 'dQw4w9WgXcQ');
+    assert.equal((await apiFetch('/api/films/550/review', {
+      token, method: 'PUT', body: JSON.stringify({ rating: 5, comment: 'A favorite.' }),
+    })).status, 200);
+    assert.equal((await apiFetch('/api/watchlist/27205', { token, method: 'POST' })).status, 201);
+
+    const picks = await getPicks();
+    assert.deepEqual(picks.map((film) => film.tmdbId), [101, 102, 103]);
+    assert.equal(picks[0].reason, 'Because you liked Fight Club');
+    assert.equal(picks[1].reason, 'Because you saved Inception');
+    assert.deepEqual((await apiFetch('/api/recommendations', { token: MARCUS })).body.recommendations, []);
+
+    await apiFetch('/api/films/550/review', { token, method: 'DELETE' });
+    assert.deepEqual((await getPicks()).map((film) => film.tmdbId), [102, 101, 550]);
+    await apiFetch('/api/watchlist/27205', { token, method: 'DELETE' });
+    assert.deepEqual(await getPicks(), []);
+  });
 
   it('requires authentication for reviews and watchlist mutations', async () => {
     const reviewRes = await apiFetch('/api/films/550/review', {

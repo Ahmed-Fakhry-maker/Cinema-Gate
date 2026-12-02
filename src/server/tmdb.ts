@@ -1,4 +1,4 @@
-import type { CastMember, GenreOption } from '../types/cinema.ts';
+import type { CastMember, FilmRecommendation, GenreOption } from '../types/cinema.ts';
 
 /**
  * TMDB API configuration.
@@ -11,6 +11,9 @@ export const TMDB_API_KEY_PLACEHOLDER = 'YOUR_TMDB_API_KEY';
 
 const DEFAULT_IMAGE_BASE_URL = 'https://image.tmdb.org/t/p/';
 const CONFIG_TTL_MS = 1000 * 60 * 60 * 6; // 6 hours
+const RECOMMENDATION_CACHE_LIMIT = 512;
+
+type TmdbRecommendation = Omit<FilmRecommendation, 'reason'>;
 
 export type TmdbErrorCode = 'TMDB_KEY_MISSING' | 'TMDB_UNAUTHORIZED' | 'TMDB_NOT_FOUND' | 'TMDB_REQUEST_FAILED';
 
@@ -43,6 +46,7 @@ export interface TmdbMovieRecord {
   tmdbRating: number | null;
   tmdbVoteCount: number;
   cast?: CastMember[];
+  trailerKey?: string | null;
 }
 
 export interface TmdbBrowseResult {
@@ -61,6 +65,7 @@ export interface TmdbClient {
     page?: number;
   }): Promise<TmdbBrowseResult>;
   getMovieDetail(movieId: number): Promise<TmdbMovieRecord>;
+  getMovieRecommendations(movieId: number): Promise<TmdbRecommendation[]>;
 }
 
 interface TmdbConfigurationResponse {
@@ -78,6 +83,7 @@ interface TmdbGenreListResponse {
 
 interface TmdbRawMovieListItem {
   id: number;
+  adult?: boolean;
   title?: string;
   overview?: string;
   release_date?: string;
@@ -111,6 +117,9 @@ interface TmdbRawMovieDetail {
     cast?: Array<{ id: number; name: string; character?: string }>;
     crew?: Array<{ id: number; name: string; job?: string }>;
   };
+  videos?: {
+    results?: Array<{ site?: string; type?: string; official?: boolean; key?: string }>;
+  };
 }
 
 function parseReleaseYear(releaseDate?: string): number {
@@ -143,6 +152,10 @@ export function createTmdbClient(options?: {
   fetchImpl?: typeof fetch;
 }): TmdbClient {
   const fetchFn = options?.fetchImpl ?? fetch;
+  const recommendationCache = new Map<number, {
+    expiresAt: number;
+    movies: Promise<TmdbRecommendation[]>;
+  }>();
 
   let cachedConfig: {
     expiresAt: number;
@@ -169,7 +182,11 @@ export function createTmdbClient(options?: {
     return key;
   }
 
-  async function tmdbFetch<T>(endpointPath: string, queryParams?: Record<string, string | number | undefined>): Promise<T> {
+  async function tmdbFetch<T>(
+    endpointPath: string,
+    queryParams?: Record<string, string | number | undefined>,
+    signal?: AbortSignal,
+  ): Promise<T> {
     const apiKey = getActiveApiKey();
     const cleanPath = endpointPath.startsWith('/') ? endpointPath : `/${endpointPath}`;
     const url = new URL(`${TMDB_BASE_URL}/${TMDB_API_VERSION}${cleanPath}`);
@@ -195,7 +212,7 @@ export function createTmdbClient(options?: {
 
     let response: Response;
     try {
-      response = await fetchFn(url.toString(), { method: 'GET', headers });
+      response = await fetchFn(url.toString(), { method: 'GET', headers, signal });
     } catch {
       throw new TmdbApiError(
         'TMDB_REQUEST_FAILED',
@@ -391,12 +408,42 @@ export function createTmdbClient(options?: {
     };
   }
 
+  function getMovieRecommendations(movieId: number): Promise<TmdbRecommendation[]> {
+    const cached = recommendationCache.get(movieId);
+    if (cached && cached.expiresAt > Date.now()) return cached.movies;
+    recommendationCache.delete(movieId);
+    if (recommendationCache.size >= RECOMMENDATION_CACHE_LIMIT) {
+      const oldest = recommendationCache.keys().next().value;
+      if (oldest !== undefined) recommendationCache.delete(oldest);
+    }
+
+    const movies = tmdbFetch<TmdbMovieListResponse>(
+      `/movie/${movieId}/recommendations`,
+      { language: 'en-US', page: 1 },
+      AbortSignal.timeout(5000),
+    ).then(({ results }) =>
+      (results ?? [])
+        .filter((movie) => !movie.adult && Number.isSafeInteger(movie.id) && movie.id > 0 && movie.title?.trim())
+        .map((movie) => ({
+          tmdbId: movie.id,
+          title: movie.title!.trim(),
+          releaseYear: parseReleaseYear(movie.release_date),
+          posterUrl: buildTmdbImageUrl(DEFAULT_IMAGE_BASE_URL, 'w500', movie.poster_path) ?? '',
+        })),
+    ).catch((err) => {
+      if (recommendationCache.get(movieId)?.movies === movies) recommendationCache.delete(movieId);
+      throw err;
+    });
+    recommendationCache.set(movieId, { expiresAt: Date.now() + CONFIG_TTL_MS, movies });
+    return movies;
+  }
+
   async function getMovieDetail(movieId: number): Promise<TmdbMovieRecord> {
     const [imageConfig, detail] = await Promise.all([
       getImageConfig(),
       tmdbFetch<TmdbRawMovieDetail>(`/movie/${movieId}`, {
         language: 'en-US',
-        append_to_response: 'credits',
+        append_to_response: 'credits,videos',
       }),
     ]);
 
@@ -422,6 +469,11 @@ export function createTmdbClient(options?: {
     );
 
     const primaryCountry = detail.production_countries?.[0]?.name || 'International';
+    const trailer = detail.videos?.results?.find(
+      (video) =>
+        video.site === 'YouTube' && video.type === 'Trailer' && video.official === true &&
+        /^[A-Za-z0-9_-]{11}$/.test(video.key ?? ''),
+    );
 
     return {
       tmdbId: detail.id,
@@ -443,6 +495,7 @@ export function createTmdbClient(options?: {
           : null,
       tmdbVoteCount: Number(detail.vote_count ?? 0),
       cast,
+      trailerKey: trailer?.key ?? null,
     };
   }
 
@@ -450,5 +503,6 @@ export function createTmdbClient(options?: {
     getGenres,
     browseMovies,
     getMovieDetail,
+    getMovieRecommendations,
   };
 }

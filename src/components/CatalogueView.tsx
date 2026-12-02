@@ -1,5 +1,6 @@
 import { AlertCircle, Bookmark, Check, ChevronLeft, ChevronRight, RefreshCw, Search, Star } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
+import type { ReactNode } from 'react';
 import type { FilmSummary } from '../types/cinema.ts';
 import { FilmPoster } from './FilmPoster.tsx';
 import { StarRatingDisplay } from './StarRating.tsx';
@@ -15,6 +16,7 @@ interface CatalogueViewProps {
   sortBy: 'popular' | 'rating' | 'year' | 'title';
   page: number;
   totalPages: number;
+  recommendations?: ReactNode;
   onGenreChange: (genre: string) => void;
   onSearchChange: (q: string) => void;
   onSortChange: (sort: 'popular' | 'rating' | 'year' | 'title') => void;
@@ -35,6 +37,7 @@ export function CatalogueView({
   sortBy = 'popular',
   page = 1,
   totalPages = 1,
+  recommendations,
   onGenreChange,
   onSearchChange,
   onSortChange,
@@ -173,6 +176,7 @@ export function CatalogueView({
       )}
 
       <div className="max-w-7xl mx-auto px-4 sm:px-8 pt-8 sm:pt-10">
+        {recommendations}
         {/* Filter, Search, and Sort Toolbar */}
         <section className="pb-6 border-b border-white/10 flex flex-col gap-4">
           <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">

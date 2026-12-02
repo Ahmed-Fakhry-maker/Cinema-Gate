@@ -53,8 +53,17 @@ export interface CastMember {
 
 export interface FilmDetail extends FilmSummary {
   cast: CastMember[];
+  trailerKey: string | null;
   reviews: ReviewItem[];
   userReview: ReviewItem | null;
+}
+
+export interface FilmRecommendation {
+  tmdbId: number;
+  title: string;
+  releaseYear: number;
+  posterUrl: string;
+  reason: string;
 }
 
 export interface WatchlistEntry extends FilmSummary {

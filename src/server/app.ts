@@ -11,7 +11,7 @@ import {
 import { upsertFilmFromTmdb } from './db.ts';
 import { createAutoWatchlistStore, type WatchlistStore } from './watchlist.ts';
 import { createTmdbClient, TmdbApiError, type TmdbClient, type TmdbMovieRecord } from './tmdb.ts';
-import type { FilmDetail, FilmSummary, ReviewItem, WatchlistEntry } from '../types/cinema.ts';
+import type { FilmDetail, FilmRecommendation, FilmSummary, ReviewItem, WatchlistEntry } from '../types/cinema.ts';
 
 interface StoredFilmRow {
   id: number;
@@ -100,6 +100,7 @@ export function createApp(
                 styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
                 fontSrc: ['https://fonts.gstatic.com'],
                 imgSrc: ["'self'", 'data:', 'https://image.tmdb.org'],
+                frameSrc: ['https://www.youtube-nocookie.com'],
                 connectSrc: ["'self'", 'https://identitytoolkit.googleapis.com', 'https://securetoken.googleapis.com'],
               },
             }
@@ -154,6 +155,74 @@ export function createApp(
   app.get('/api/auth/me', (req, res) => {
     const authReq = req as AuthenticatedRequest;
     res.json({ user: authReq.user ?? null });
+  });
+
+  app.get('/api/recommendations', requireAuth, async (req, res) => {
+    const { user, firebaseUid } = req as AuthenticatedRequest;
+    res.set('Cache-Control', 'private, no-store');
+
+    try {
+      const savedKeys = await loadWatchlistKeys(firebaseUid);
+      const ratedFilms = db.prepare(`
+        SELECT f.tmdb_id AS tmdbId, f.title, r.rating
+        FROM reviews r
+        JOIN films f ON f.id = r.film_id
+        WHERE r.user_id = ? AND f.tmdb_id IS NOT NULL
+        ORDER BY r.updated_at DESC, r.id DESC
+      `).all(user!.id) as Array<{ tmdbId: number; title: string; rating: number }>;
+
+      const ratedIds = new Set(ratedFilms.map((film) => film.tmdbId));
+      const excluded = new Set([...ratedIds, ...[...savedKeys].map(Number)]);
+
+      const seeds: Array<{ tmdbId: number; title?: string; source: 'rated' | 'saved' }> = ratedFilms
+        .filter((film) => film.rating >= 4)
+        .slice(0, 3)
+        .map((film) => ({ ...film, source: 'rated' }));
+
+      if (seeds.length < 3) {
+        const lookupTitle = db.prepare('SELECT title FROM films WHERE tmdb_id = ?');
+        for (const key of savedKeys) {
+          if (seeds.length === 3) break;
+          const tmdbId = Number(key);
+          if (!Number.isSafeInteger(tmdbId) || tmdbId < 1 || ratedIds.has(tmdbId)) {
+            continue;
+          }
+          const film = lookupTitle.get(tmdbId) as { title: string } | undefined;
+          seeds.push({ tmdbId, title: film?.title, source: 'saved' });
+        }
+      }
+
+      const results = await Promise.allSettled(seeds.map((seed) => tmdb.getMovieRecommendations(seed.tmdbId)));
+      const candidates = new Map<number, { movie: FilmRecommendation; matches: number; score: number }>();
+      results.forEach((result, index) => {
+        if (result.status !== 'fulfilled') return;
+        const seed = seeds[index];
+        const reason = seed.title
+          ? `Because you ${seed.source === 'rated' ? 'liked' : 'saved'} ${seed.title}`
+          : 'Because of a film on your watchlist';
+        const seen = new Set<number>();
+        result.value.forEach((movie, rank) => {
+          if (excluded.has(movie.tmdbId) || seen.has(movie.tmdbId)) return;
+          seen.add(movie.tmdbId);
+          const score = 1 / (rank + 1);
+          const candidate = candidates.get(movie.tmdbId);
+          if (candidate) {
+            candidate.matches++;
+            candidate.score += score;
+          } else {
+            candidates.set(movie.tmdbId, { movie: { ...movie, reason }, matches: 1, score });
+          }
+        });
+      });
+
+      const recommendations = [...candidates.values()]
+        .sort((a, b) => b.matches - a.matches || b.score - a.score)
+        .slice(0, 6)
+        .map(({ movie }) => movie);
+      res.json({ recommendations });
+    } catch (err) {
+      handleApiError(res, err, 'Unable to load recommendations.');
+    }
   });
 
   // Films: Browse TMDB catalogue overlaid with Cinema Gate member ratings & watchlist state
@@ -324,6 +393,7 @@ export function createApp(
       const detail: FilmDetail = {
         ...mapStoredFilmRow(filmRow),
         cast: resolved.tmdbMovie?.cast ?? [],
+        trailerKey: resolved.tmdbMovie?.trailerKey ?? null,
         reviews,
         userReview: reviews.find((r) => r.isOwner) ?? null,
       };

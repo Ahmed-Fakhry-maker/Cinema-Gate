@@ -1,5 +1,5 @@
 import { firebaseAuth } from './firebase.ts';
-import type { FilmDetail, FilmSummary, ReviewItem, User, WatchlistEntry } from '../types/cinema.ts';
+import type { FilmDetail, FilmRecommendation, FilmSummary, ReviewItem, User, WatchlistEntry } from '../types/cinema.ts';
 
 export class ApiError extends Error {
   status: number;
@@ -34,6 +34,8 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
 
 export const api = {
   getMe: () => request<{ user: User | null }>('/api/auth/me'),
+  getRecommendations: (signal: AbortSignal) =>
+    request<{ recommendations: FilmRecommendation[] }>('/api/recommendations', { signal }),
 
   getFilms: (params?: { genre?: string; q?: string; sort?: string; page?: number }) => {
     const query = new URLSearchParams();
