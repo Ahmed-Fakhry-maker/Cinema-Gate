@@ -1,29 +1,22 @@
-import express from 'express';
-import { createApp } from '../src/server/app.ts';
-import { createDatabase } from '../src/server/db.ts';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 
-// Vercel's filesystem is read-only and function instances do not share disk.
-// SQLite here is only a disposable movie/identity cache, never durable user data.
-const app = express();
-const db = createDatabase(':memory:');
-app.use('/api', (req, res, next) => {
-  res.set('Cache-Control', 'private, no-store');
-  if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'OPTIONS') {
-    res.status(503).json({
-      error: 'Saving reviews and watchlists requires the persistent backend. Movie browsing is available.',
-      code: 'PERSISTENT_STORAGE_REQUIRED',
-    });
-    return;
+let appPromise: Promise<typeof import('../src/server/vercel-app.ts').default> | undefined;
+
+export default async function handler(req: IncomingMessage, res: ServerResponse) {
+  try {
+    appPromise ??= import('../src/server/vercel-app.ts').then((module) => module.default);
+    const app = await appPromise;
+    app(req, res);
+  } catch (error) {
+    appPromise = undefined;
+    console.error('API initialization failed:', error);
+    const failure = error as { code?: string; message?: string };
+    // Module resolution failures contain no application credentials.
+    const detail = failure.code?.startsWith('ERR_MODULE_') || failure.code === 'ERR_UNKNOWN_BUILTIN_MODULE'
+      ? failure.message : undefined;
+    res.statusCode = 503;
+    res.setHeader('Content-Type', 'application/json');
+    res.setHeader('Cache-Control', 'no-store');
+    res.end(JSON.stringify({ error: 'API initialization failed.', code: 'API_STARTUP_FAILED', detail }));
   }
-  next();
-});
-app.get('/api/health', (_req, res) => {
-  db.prepare('SELECT 1').get();
-  res.json({ status: 'ok' });
-});
-app.use(createApp(db));
-app.use('/api', (_req, res) => {
-  res.status(404).json({ error: 'API route not found.', code: 'NOT_FOUND' });
-});
-
-export default app;
+}

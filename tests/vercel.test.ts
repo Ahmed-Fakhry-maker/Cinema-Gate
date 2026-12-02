@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { once } from 'node:events';
+import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
@@ -8,7 +9,7 @@ test('Vercel entry point serves API routes without filesystem storage', async ()
   const previousKey = process.env.TMDB_API_KEY;
   delete process.env.TMDB_API_KEY;
   const { default: app } = await import('../api/index.ts');
-  const server = app.listen(0, '127.0.0.1');
+  const server = createServer(app).listen(0, '127.0.0.1');
   try {
     await once(server, 'listening');
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
