@@ -6,20 +6,33 @@ import { FIREBASE_PROJECT_ID } from './auth.ts';
 import { createDatabase } from './db.ts';
 import { createFirestoreReviewStore } from './reviews.ts';
 import { createFirestoreWatchlistStore } from './watchlist.ts';
+import { createVercelFirestore } from './vercel-firestore.ts';
 
 function configuredFirestore(): Firestore | undefined {
   const credentials = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+  const provider = process.env.GCP_WORKLOAD_IDENTITY_PROVIDER;
+  const serviceAccountEmail = process.env.GCP_SERVICE_ACCOUNT_EMAIL;
+  const useFederation = process.env.VERCEL === '1' && Boolean(provider && serviceAccountEmail);
   const useEmulator = Boolean(process.env.FIRESTORE_EMULATOR_HOST);
   if (process.env.VERCEL === '1' && useEmulator) {
     console.error('FIRESTORE_EMULATOR_HOST must be unset on Vercel.');
     return undefined;
   }
-  if (!credentials && !useEmulator) return undefined;
+  if (!credentials && !useEmulator && !useFederation) return undefined;
 
   try {
     const serviceAccount = credentials ? JSON.parse(credentials) : undefined;
     if (serviceAccount && serviceAccount.project_id !== FIREBASE_PROJECT_ID) {
       throw new Error('Firestore service account project does not match FIREBASE_PROJECT_ID.');
+    }
+    if (useFederation && (
+      !/^projects\/\d+\/locations\/global\/workloadIdentityPools\/[a-z0-9-]+\/providers\/[a-z0-9-]+$/.test(provider!) ||
+      !serviceAccountEmail!.endsWith(`@${FIREBASE_PROJECT_ID}.iam.gserviceaccount.com`)
+    )) {
+      throw new Error('Invalid Firestore workload identity configuration.');
+    }
+    if (useFederation) {
+      return createVercelFirestore(FIREBASE_PROJECT_ID, provider!, serviceAccountEmail!);
     }
     const name = 'cinema-gate-storage';
     const app = getApps().find((app) => app.name === name) ?? initializeApp({
@@ -28,7 +41,7 @@ function configuredFirestore(): Firestore | undefined {
     }, name);
     return getFirestore(app);
   } catch {
-    console.error('Cinema Gate Firestore configuration is invalid. Check FIREBASE_SERVICE_ACCOUNT_JSON and FIREBASE_PROJECT_ID.');
+    console.error('Cinema Gate Firestore configuration is invalid. Check the Firebase project and Google Cloud authentication settings.');
     return undefined;
   }
 }

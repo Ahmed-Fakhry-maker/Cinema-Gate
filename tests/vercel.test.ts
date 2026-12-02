@@ -14,6 +14,37 @@ test('Firebase Admin loads when the runtime disables require of ESM', () => {
   assert.equal(result.status, 0, result.stderr || result.error?.message);
 });
 
+test('Vercel enables authenticated writes with keyless configuration', () => {
+  const source = `
+    import { createServer } from 'node:http';
+    import { once } from 'node:events';
+    const { default: app } = await import('./src/server/vercel-app.ts');
+    const server = createServer(app).listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    try {
+      const response = await fetch('http://127.0.0.1:' + server.address().port + '/api/watchlist/550', {
+        method: 'POST',
+      });
+      console.log(response.status);
+    } finally {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  `;
+  const env: NodeJS.ProcessEnv = { ...process.env, VERCEL: '1',
+    GCP_WORKLOAD_IDENTITY_PROVIDER:
+      'projects/806777671309/locations/global/workloadIdentityPools/cinema-gate-vercel/providers/production',
+    GCP_SERVICE_ACCOUNT_EMAIL: 'cinema-gate-vercel@cinema-gate-a0d5f.iam.gserviceaccount.com',
+  };
+  delete env.FIREBASE_SERVICE_ACCOUNT_JSON;
+  delete env.FIRESTORE_EMULATOR_HOST;
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e', source], {
+    cwd: new URL('..', import.meta.url), encoding: 'utf8', env,
+  });
+  assert.equal(result.status, 0, result.stderr || result.error?.message);
+  assert.equal(result.stdout.trim(), '401');
+});
+
 test('Vercel entry point serves API routes without filesystem storage', async () => {
   const previousKey = process.env.TMDB_API_KEY;
   const previousEmulator = process.env.FIRESTORE_EMULATOR_HOST;
