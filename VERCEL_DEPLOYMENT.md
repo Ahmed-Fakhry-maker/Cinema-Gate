@@ -11,6 +11,11 @@ deployment hostname in Firebase Authentication.
 Verify `/api/health` returns 200 and `/api/films?sort=popular` returns film JSON.
 A missing TMDB key produces JSON 503 with `TMDB_KEY_MISSING`.
 
+The `jwks-rsa` dependency overrides `jose` to the compatible 5.x release line.
+Firebase Admin imports this CommonJS dependency on startup; jose 6 is ESM-only
+and otherwise fails with `ERR_REQUIRE_ESM` on Vercel. The regression test checks
+Firebase Admin startup with `--no-experimental-require-module`.
+
 Vercel instances have no persistent shared local disk. This function uses
 in-memory SQLite only for disposable movie and identity caching. Review and
 watchlist writes return `503 PERSISTENT_STORAGE_REQUIRED`, so saves are never

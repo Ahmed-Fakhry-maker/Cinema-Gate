@@ -2,8 +2,17 @@ import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+
+test('Firebase Admin loads when the runtime disables require of ESM', () => {
+  const result = spawnSync(process.execPath, [
+    '--no-experimental-require-module', '--input-type=module',
+    '-e', "await import('firebase-admin/auth')",
+  ], { cwd: new URL('..', import.meta.url), encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr || result.error?.message);
+});
 
 test('Vercel entry point serves API routes without filesystem storage', async () => {
   const previousKey = process.env.TMDB_API_KEY;
