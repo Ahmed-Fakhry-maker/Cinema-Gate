@@ -1,5 +1,5 @@
 import { getApps, initializeApp } from 'firebase-admin/app';
-import { getFirestore } from 'firebase-admin/firestore';
+import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 import type { DatabaseSync } from 'node:sqlite';
 import { FIREBASE_PROJECT_ID } from './auth.ts';
 
@@ -25,11 +25,13 @@ const ALREADY_EXISTS = 6; // gRPC status code from Firestore create()
  * Google credentials (GOOGLE_APPLICATION_CREDENTIALS, or FIRESTORE_EMULATOR_HOST for local dev).
  * The client never touches Firestore; see firestore.rules.
  */
-export function createFirestoreWatchlistStore(): WatchlistStore {
+export function createFirestoreWatchlistStore(firestore?: Firestore): WatchlistStore {
   let cached: ReturnType<typeof getFirestore> | undefined;
   // Lazy so the app still boots (and signed-out browsing works) without Firestore credentials.
   const entries = (uid: string) => {
-    cached ??= getFirestore(getApps()[0] ?? initializeApp({ projectId: FIREBASE_PROJECT_ID }));
+    cached ??= firestore ?? getFirestore(
+      getApps().find((app) => app.name === '[DEFAULT]') ?? initializeApp({ projectId: FIREBASE_PROJECT_ID }),
+    );
     return cached.collection('users').doc(uid).collection('watchlist');
   };
 

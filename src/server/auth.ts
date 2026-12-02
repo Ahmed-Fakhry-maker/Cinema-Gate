@@ -17,7 +17,7 @@ export const FIREBASE_PROJECT_ID = process.env.FIREBASE_PROJECT_ID || 'cinema-ga
 
 /** Verifies Firebase ID tokens. Needs only the project id: signatures are checked against Google's public keys. */
 export function createFirebaseVerifier(): IdTokenVerifier {
-  const app = getApps()[0] ?? initializeApp({ projectId: FIREBASE_PROJECT_ID });
+  const app = getApps().find((app) => app.name === '[DEFAULT]') ?? initializeApp({ projectId: FIREBASE_PROJECT_ID });
   const auth = getAuth(app);
   return async (idToken) => {
     const decoded = await auth.verifyIdToken(idToken);
@@ -39,19 +39,20 @@ export interface AuthenticatedRequest extends Request {
 /** Thrown when a Firebase account's email already belongs to a different local account. */
 export class AccountConflictError extends Error {}
 
-export function attachAuthUser(db: DatabaseSync, verify: IdTokenVerifier) {
-  const findByUid = db.prepare('SELECT id, name, email FROM users WHERE firebase_uid = ?');
-  const findByEmail = db.prepare('SELECT id FROM users WHERE email = ?');
-  const insert = db.prepare("INSERT INTO users (name, email, password_hash, firebase_uid) VALUES (?, ?, '', ?)");
+export function attachAuthUser(db: DatabaseSync | null, verify: IdTokenVerifier) {
+  const findByUid = db?.prepare('SELECT id, name, email FROM users WHERE firebase_uid = ?');
+  const findByEmail = db?.prepare('SELECT id FROM users WHERE email = ?');
+  const insert = db?.prepare("INSERT INTO users (name, email, password_hash, firebase_uid) VALUES (?, ?, '', ?)");
 
   function resolveUser(identity: VerifiedIdentity): User {
+    const name = (identity.name?.trim() || identity.email.split('@')[0]).slice(0, 60);
+    if (!findByUid || !findByEmail || !insert) return { id: identity.uid, name, email: identity.email };
     const existing = findByUid.get(identity.uid) as User | undefined;
     if (existing) return { id: existing.id, name: existing.name, email: existing.email };
 
     // Never link by email: Firebase does not verify addresses, so that would let anyone claim a legacy account.
     if (findByEmail.get(identity.email)) throw new AccountConflictError();
 
-    const name = (identity.name?.trim() || identity.email.split('@')[0]).slice(0, 60);
     const result = insert.run(name, identity.email, identity.uid);
     return { id: Number(result.lastInsertRowid), name, email: identity.email };
   }

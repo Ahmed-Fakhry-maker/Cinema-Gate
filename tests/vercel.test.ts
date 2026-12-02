@@ -16,7 +16,11 @@ test('Firebase Admin loads when the runtime disables require of ESM', () => {
 
 test('Vercel entry point serves API routes without filesystem storage', async () => {
   const previousKey = process.env.TMDB_API_KEY;
+  const previousEmulator = process.env.FIRESTORE_EMULATOR_HOST;
+  const previousCredentials = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
   delete process.env.TMDB_API_KEY;
+  delete process.env.FIRESTORE_EMULATOR_HOST;
+  delete process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
   const { default: app } = await import('../api/index.ts');
   const server = createServer(app).listen(0, '127.0.0.1');
   try {
@@ -46,5 +50,7 @@ test('Vercel entry point serves API routes without filesystem storage', async ()
     await new Promise<void>((resolve, reject) => server.close((err) => err ? reject(err) : resolve()));
     if (previousKey === undefined) delete process.env.TMDB_API_KEY;
     else process.env.TMDB_API_KEY = previousKey;
+    if (previousEmulator !== undefined) process.env.FIRESTORE_EMULATOR_HOST = previousEmulator;
+    if (previousCredentials !== undefined) process.env.FIREBASE_SERVICE_ACCOUNT_JSON = previousCredentials;
   }
 });

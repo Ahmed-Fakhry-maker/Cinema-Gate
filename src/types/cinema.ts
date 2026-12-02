@@ -1,5 +1,5 @@
 export interface User {
-  id: number;
+  id: number | string;
   name: string;
   email: string;
 }
@@ -32,14 +32,14 @@ export interface FilmSummary {
 }
 
 export interface ReviewItem {
-  id: number;
+  id: number | string;
   filmId: number;
   rating: number;
   comment: string;
   createdAt: string;
   updatedAt: string;
   author: {
-    id: number;
+    id: number | string;
     name: string;
   };
   isOwner: boolean;

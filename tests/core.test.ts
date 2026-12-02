@@ -1,11 +1,15 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import { after, before, describe, it } from 'node:test';
 import type http from 'node:http';
+import { deleteApp, initializeApp } from 'firebase-admin/app';
+import { getFirestore } from 'firebase-admin/firestore';
 import { createApp } from '../src/server/app.ts';
 import type { IdTokenVerifier } from '../src/server/auth.ts';
 import { createDatabase } from '../src/server/db.ts';
-import { createMemoryWatchlistStore, migrateSqliteWatchlist } from '../src/server/watchlist.ts';
+import { createFirestoreReviewStore } from '../src/server/reviews.ts';
+import { createFirestoreWatchlistStore, createMemoryWatchlistStore, migrateSqliteWatchlist } from '../src/server/watchlist.ts';
 import {
   createTmdbClient,
   TMDB_API_KEY_PLACEHOLDER,
@@ -95,6 +99,67 @@ const fakeVerifier: IdTokenVerifier = async (token) => {
 };
 const ELENA = 'uid-elena|elena@cinemagate.example|Elena Rostova';
 const MARCUS = 'uid-marcus|marcus@cinemagate.example|Marcus Vance';
+
+it('shares reviews, saves, and recommendations across fresh server instances', {
+  skip: !process.env.FIRESTORE_EMULATOR_HOST,
+}, async () => {
+  const projectId = `demo-cinema-${Date.now().toString(36)}`;
+  const apps = [0, 1, 2].map((index) => initializeApp({ projectId }, `test-firestore-${index}`));
+  const databases = apps.map(() => createDatabase(':memory:'));
+  const servers: http.Server[] = [];
+  try {
+    for (const [index, admin] of apps.entries()) {
+      const firestore = getFirestore(admin);
+      const server = createApp(databases[index], {
+        tmdbClient: createStubTmdbClient(),
+        verifyIdToken: fakeVerifier,
+        watchlistStore: createFirestoreWatchlistStore(firestore),
+        reviewStore: createFirestoreReviewStore(firestore),
+      }).listen(0, '127.0.0.1');
+      servers.push(server);
+      await once(server, 'listening');
+    }
+
+    const request = (index: number, route: string, token = ELENA, method = 'GET', data?: object) =>
+      fetch(`http://127.0.0.1:${(servers[index].address() as AddressInfo).port}${route}`, {
+        method,
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: data ? JSON.stringify(data) : undefined,
+      });
+    const reviewUrl = '/api/films/550/review';
+    assert.equal((await request(0, '/api/watchlist/27205', ELENA, 'POST')).status, 201);
+    assert.equal((await request(0, reviewUrl, ELENA, 'PUT', { rating: 5, comment: 'A favorite.' })).status, 200);
+    const { recommendations } = await (await request(1, '/api/recommendations')).json();
+    assert.deepEqual(recommendations.map((movie: { tmdbId: number }) => movie.tmdbId), [101, 102, 103]);
+    assert.deepEqual((await (await request(1, '/api/recommendations', MARCUS)).json()).recommendations, []);
+
+    const { film } = await (await request(1, '/api/films/550')).json();
+    assert.equal(film.userReview.rating, 5);
+    assert.equal(film.userReview.isOwner, true);
+    assert.equal((await (await request(1, '/api/watchlist')).json()).watchlist[0].tmdbId, 27205);
+    assert.equal((await request(1, reviewUrl, MARCUS, 'DELETE')).status, 404);
+
+    const updated = await request(1, reviewUrl, ELENA, 'PUT', { rating: 3, comment: 'Updated rating.' });
+    const review = await updated.json();
+    assert.equal(review.averageRating, 3);
+    assert.equal(review.reviewCount, 1);
+    const { films } = await (await request(0, '/api/films')).json();
+    assert.equal(films[0].averageRating, 3);
+
+    // The watchlist DELETE must also work on a cold instance with no film cache.
+    assert.equal((await request(2, '/api/watchlist/27205', ELENA, 'DELETE')).status, 200);
+    assert.equal((await request(2, reviewUrl, ELENA, 'DELETE')).status, 200);
+    assert.deepEqual((await (await request(0, '/api/recommendations')).json()).recommendations, []);
+    assert.deepEqual((await (await request(0, '/api/watchlist')).json()).watchlist, []);
+  } finally {
+    await Promise.all(servers.map((server) => new Promise<void>((resolve) => {
+      server.closeAllConnections();
+      server.close(() => resolve());
+    })));
+    databases.forEach((db) => db.close());
+    await Promise.all(apps.map(deleteApp));
+  }
+});
 
 describe('TMDB API Client Conventions', () => {
   it('rejects placeholder key with TMDB_KEY_MISSING', async () => {
