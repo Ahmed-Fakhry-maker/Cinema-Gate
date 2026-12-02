@@ -1,0 +1,40 @@
+import assert from 'node:assert/strict';
+import type { AddressInfo } from 'node:net';
+import { once } from 'node:events';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+
+test('Vercel entry point serves API routes without filesystem storage', async () => {
+  const previousKey = process.env.TMDB_API_KEY;
+  delete process.env.TMDB_API_KEY;
+  const { default: app } = await import('../api/index.ts');
+  const server = app.listen(0, '127.0.0.1');
+  try {
+    await once(server, 'listening');
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const health = await fetch(`${base}/api/health`);
+    assert.equal(health.status, 200);
+    assert.deepEqual(await health.json(), { status: 'ok' });
+
+    const films = await fetch(`${base}/api/films?sort=popular`);
+    assert.equal(films.status, 503);
+    assert.equal((await films.json()).code, 'TMDB_KEY_MISSING');
+
+    const save = await fetch(`${base}/api/watchlist/550`, { method: 'POST' });
+    assert.equal(save.status, 503);
+    assert.equal((await save.json()).code, 'PERSISTENT_STORAGE_REQUIRED');
+
+    const unknown = await fetch(`${base}/api/unknown`);
+    assert.equal(unknown.status, 404);
+    assert.equal((await unknown.json()).code, 'NOT_FOUND');
+
+    const config = JSON.parse(readFileSync(new URL('../vercel.json', import.meta.url), 'utf8'));
+    assert.deepEqual(config.rewrites[0], { source: '/api/:path*', destination: '/api' });
+    assert.equal(config.outputDirectory, 'dist');
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve, reject) => server.close((err) => err ? reject(err) : resolve()));
+    if (previousKey === undefined) delete process.env.TMDB_API_KEY;
+    else process.env.TMDB_API_KEY = previousKey;
+  }
+});
