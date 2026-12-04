@@ -53,9 +53,9 @@ Requires Node.js 24 LTS.
    npm start
    ```
 
-## Film Guide chatbot
+## Marquee chatbot
 
-Use **Ask Film Guide** on any page for the top five films in a category. Try “top 5 comedies”, “top 5 sci-fi films”, or “top 5 in every category”; the category menu uses the website’s live genres. Each result links to its Cinema Gate film page and includes its TMDB rating and catalog overview.
+Use **Ask Marquee** on any page for the top five films in a category. Marquee’s capital **M** uses Cinema Gate’s logo gold (`#E5A00D`), with the remaining letters in white. Try “top 5 comedies”, “top 5 sci-fi films”, or “top 5 in every category”; the category menu uses the website’s live genres. Each result links to its Cinema Gate film page and includes its TMDB rating and catalog overview.
 
 The public, read-only `GET /api/chat?message=...` endpoint uses the same TMDB client and Top Rated queries as the catalog (genre rankings require at least 200 votes). Results are cached for five minutes, with up to four concurrent category queries. It requires the existing `TMDB_API_KEY` and no separate AI key or sign-in. The guide handles category recommendations; other requests receive category help.
 

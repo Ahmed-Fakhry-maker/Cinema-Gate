@@ -34,8 +34,15 @@
     transition: background-color 150ms, transform 150ms;
   }
 
-  .film-chat-launcher { margin-left: auto; box-shadow: 0 8px 24px #0006; }
-  .film-chat-launcher:hover, .film-chat-send:hover { background: #F5B82E; }
+  .film-chat-launcher {
+    margin-left: auto;
+    border: 1px solid #E5A00D;
+    background: #0B0D11;
+    color: #E5A00D;
+    box-shadow: 0 8px 24px #0006;
+  }
+  .film-chat-launcher:hover { background: #171C24; }
+  .film-chat-send:hover { background: #F5B82E; }
   .film-chat-launcher:active, .film-chat-send:active { transform: translateY(1px); }
 
   .film-chat-panel {

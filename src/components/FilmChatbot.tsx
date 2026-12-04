@@ -10,11 +10,15 @@ const INTRO: Message = {
   id: 0,
   role: 'assistant',
   response: {
-    reply: 'What are you in the mood for? Ask for the top five films in a category, or explore five picks in every category. I use the same TMDB catalog as Cinema Gate.',
+    reply: 'Hi, I’m Marquee. What are you in the mood for? Ask for the top five films in a category, or explore five picks in every category. I use the same TMDB catalog as Cinema Gate.',
     genres: [],
     groups: [],
   },
 };
+
+function MarqueeWordmark() {
+  return <span className="font-display whitespace-nowrap text-white"><span className="text-[#E5A00D]">M</span>arquee</span>;
+}
 
 export function FilmChatbot({ genres, onOpenFilm }: {
   genres: string[];
@@ -91,7 +95,7 @@ export function FilmChatbot({ genres, onOpenFilm }: {
         >
           <header className="film-chat-header">
             <div>
-              <h2 id="film-chat-title" className="font-display text-xl font-semibold">Film Guide</h2>
+              <h2 id="film-chat-title" className="font-display text-xl font-semibold" aria-label="Marquee"><MarqueeWordmark /></h2>
               <p className="mt-1 text-xs text-[#A1A1AA]">Five films. Any category.</p>
             </div>
             <div className="flex gap-1">
@@ -99,19 +103,19 @@ export function FilmChatbot({ genres, onOpenFilm }: {
                 onClick={() => { setMessages([INTRO]); setError(null); setInput(''); composer.current?.focus(); }}>
                 <RotateCcw size={18} aria-hidden="true" />
               </button>
-              <button type="button" className="film-chat-icon" aria-label="Close film guide" onClick={close}>
+              <button type="button" className="film-chat-icon" aria-label="Close Marquee" onClick={close}>
                 <X size={20} aria-hidden="true" />
               </button>
             </div>
           </header>
 
-          <div ref={transcript} role="log" aria-label="Film guide conversation" aria-live="polite" aria-relevant="additions"
+          <div ref={transcript} role="log" aria-label="Marquee conversation" aria-live="polite" aria-relevant="additions"
             className="film-chat-transcript" tabIndex={0}>
             {messages.map((message) => message.role === 'user' ? (
               <p key={message.id} className="film-chat-user"><span className="sr-only">You: </span>{message.text}</p>
             ) : (
               <div key={message.id} className="film-chat-answer">
-                <p className="text-sm leading-relaxed text-[#D4D4D8]"><span className="sr-only">Film Guide: </span>{message.response.reply}</p>
+                <p className="text-sm leading-relaxed text-[#D4D4D8]"><span className="sr-only">Marquee: </span>{message.response.reply}</p>
                 {message.response.groups.map((group) => (
                   <section key={group.category} className="mt-5" aria-label={`${group.category} recommendations`}>
                     <h3 className="font-display text-lg font-semibold text-white">{group.category}</h3>
@@ -184,9 +188,10 @@ export function FilmChatbot({ genres, onOpenFilm }: {
         </aside>
       ) : null}
       <button ref={launcher} type="button" onClick={() => open ? close() : setOpen(true)}
+        aria-label={open ? 'Close Marquee' : 'Ask Marquee'}
         aria-expanded={open} aria-controls={open ? 'film-chat-panel' : undefined} className="film-chat-launcher">
         <MessageCircle size={20} aria-hidden="true" />
-        <span>{open ? 'Close Film Guide' : 'Ask Film Guide'}</span>
+        <span>{open ? 'Close ' : 'Ask '}<MarqueeWordmark /></span>
       </button>
     </div>
   );
