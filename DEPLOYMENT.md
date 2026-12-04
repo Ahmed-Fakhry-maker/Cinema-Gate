@@ -1,5 +1,26 @@
 # Cinema Gate deployment
 
+## Vercel movie browsing
+
+`vercel.json` builds the Vite frontend and routes `/api/*` to the Express
+function exported by `api/index.ts`. API routes take precedence over the SPA
+fallback, including direct movie URLs. Use Node.js 24 (as required by
+`package.json`) and set `TMDB_API_KEY` in Vercel's Production and Preview
+environment variables, then redeploy. Do not expose this key with a `VITE_` prefix.
+Set `FIREBASE_PROJECT_ID` to `cinema-gate-a0d5f` and authorize the deployed
+hostname in Firebase Authentication if using sign-in.
+
+Verify `/api/health` returns 200, `/api/films?sort=popular` returns film JSON,
+and a movie detail URL loads after a refresh. A missing TMDB key returns a
+JSON 503 with `TMDB_KEY_MISSING`, rather than Vercel's plain-text 404.
+
+This function uses in-memory SQLite only as a disposable cache. It rejects
+review and watchlist writes with `503 PERSISTENT_STORAGE_REQUIRED` rather than
+acknowledging saves that would be lost when instances restart. Existing SQLite
+data is not uploaded. For durable reviews, watchlists, and personalized
+recommendations, use the full Render deployment below. Do not configure a local
+SQLite path on Vercel as durable storage.
+
 ## Architecture
 
 Deploy the React build and Express API together on Render using `render.yaml`.

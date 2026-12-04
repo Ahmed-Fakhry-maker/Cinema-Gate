@@ -1,4 +1,4 @@
-import type { CastMember, GenreOption } from '../types/cinema.ts';
+import type { CastMember, FilmRecommendation, GenreOption } from '../types/cinema.ts';
 
 /**
  * TMDB API configuration.
@@ -11,6 +11,13 @@ export const TMDB_API_KEY_PLACEHOLDER = 'YOUR_TMDB_API_KEY';
 
 const DEFAULT_IMAGE_BASE_URL = 'https://image.tmdb.org/t/p/';
 const CONFIG_TTL_MS = 1000 * 60 * 60 * 6; // 6 hours
+const RECOMMENDATION_CACHE_LIMIT = 512;
+// Three TMDB pages make 60 films, divisible by each 2–6 column grid layout.
+const CATALOGUE_PAGE_BATCH = 3;
+const CATALOGUE_FILM_LIMIT = 60;
+const TMDB_PAGE_LIMIT = 500;
+
+type TmdbRecommendation = Omit<FilmRecommendation, 'reason'>;
 
 export type TmdbErrorCode = 'TMDB_KEY_MISSING' | 'TMDB_UNAUTHORIZED' | 'TMDB_NOT_FOUND' | 'TMDB_REQUEST_FAILED';
 
@@ -43,6 +50,7 @@ export interface TmdbMovieRecord {
   tmdbRating: number | null;
   tmdbVoteCount: number;
   cast?: CastMember[];
+  trailerKey?: string | null;
 }
 
 export interface TmdbBrowseResult {
@@ -61,6 +69,7 @@ export interface TmdbClient {
     page?: number;
   }): Promise<TmdbBrowseResult>;
   getMovieDetail(movieId: number): Promise<TmdbMovieRecord>;
+  getMovieRecommendations(movieId: number): Promise<TmdbRecommendation[]>;
 }
 
 interface TmdbConfigurationResponse {
@@ -78,6 +87,7 @@ interface TmdbGenreListResponse {
 
 interface TmdbRawMovieListItem {
   id: number;
+  adult?: boolean;
   title?: string;
   overview?: string;
   release_date?: string;
@@ -111,6 +121,9 @@ interface TmdbRawMovieDetail {
     cast?: Array<{ id: number; name: string; character?: string }>;
     crew?: Array<{ id: number; name: string; job?: string }>;
   };
+  videos?: {
+    results?: Array<{ site?: string; type?: string; official?: boolean; key?: string }>;
+  };
 }
 
 function parseReleaseYear(releaseDate?: string): number {
@@ -143,6 +156,10 @@ export function createTmdbClient(options?: {
   fetchImpl?: typeof fetch;
 }): TmdbClient {
   const fetchFn = options?.fetchImpl ?? fetch;
+  const recommendationCache = new Map<number, {
+    expiresAt: number;
+    movies: Promise<TmdbRecommendation[]>;
+  }>();
 
   let cachedConfig: {
     expiresAt: number;
@@ -169,7 +186,11 @@ export function createTmdbClient(options?: {
     return key;
   }
 
-  async function tmdbFetch<T>(endpointPath: string, queryParams?: Record<string, string | number | undefined>): Promise<T> {
+  async function tmdbFetch<T>(
+    endpointPath: string,
+    queryParams?: Record<string, string | number | undefined>,
+    signal?: AbortSignal,
+  ): Promise<T> {
     const apiKey = getActiveApiKey();
     const cleanPath = endpointPath.startsWith('/') ? endpointPath : `/${endpointPath}`;
     const url = new URL(`${TMDB_BASE_URL}/${TMDB_API_VERSION}${cleanPath}`);
@@ -195,7 +216,7 @@ export function createTmdbClient(options?: {
 
     let response: Response;
     try {
-      response = await fetchFn(url.toString(), { method: 'GET', headers });
+      response = await fetchFn(url.toString(), { method: 'GET', headers, signal });
     } catch {
       throw new TmdbApiError(
         'TMDB_REQUEST_FAILED',
@@ -287,7 +308,10 @@ export function createTmdbClient(options?: {
     sort?: 'rating' | 'popular' | 'year' | 'title';
     page?: number;
   }): Promise<TmdbBrowseResult> {
-    const page = Math.max(1, params.page ?? 1);
+    const page = Math.min(
+      Math.ceil(TMDB_PAGE_LIMIT / CATALOGUE_PAGE_BATCH),
+      Math.max(1, Math.floor(params.page || 1)),
+    );
     const [imageConfig, genres] = await Promise.all([getImageConfig(), getGenres()]);
     const genreMap = new Map(genres.map((g) => [g.id, g.name]));
 
@@ -295,54 +319,81 @@ export function createTmdbClient(options?: {
     const genreParam = params.genre?.trim() ?? '';
     const sort = params.sort ?? 'popular';
 
-    let listData: TmdbMovieListResponse;
+    async function fetchListPage(page: number): Promise<TmdbMovieListResponse> {
+      let listData: TmdbMovieListResponse;
 
-    if (searchQuery) {
-      listData = await tmdbFetch<TmdbMovieListResponse>('/search/movie', {
-        query: searchQuery,
-        include_adult: 'false',
-        language: 'en-US',
-        page,
-      });
-    } else if (genreParam && genreParam.toLowerCase() !== 'all') {
-      const matchedGenre = genres.find(
-        (g) => String(g.id) === genreParam || g.name.toLowerCase() === genreParam.toLowerCase(),
-      );
+      if (searchQuery) {
+        listData = await tmdbFetch<TmdbMovieListResponse>('/search/movie', {
+          query: searchQuery,
+          include_adult: 'false',
+          language: 'en-US',
+          page,
+        });
+      } else if (genreParam && genreParam.toLowerCase() !== 'all') {
+        const matchedGenre = genres.find(
+          (g) => String(g.id) === genreParam || g.name.toLowerCase() === genreParam.toLowerCase(),
+        );
 
-      let discoverSort = 'popularity.desc';
-      if (sort === 'rating') discoverSort = 'vote_average.desc';
-      else if (sort === 'year') discoverSort = 'primary_release_date.desc';
-      else if (sort === 'title') discoverSort = 'original_title.asc';
+        let discoverSort = 'popularity.desc';
+        if (sort === 'rating') discoverSort = 'vote_average.desc';
+        else if (sort === 'year') discoverSort = 'primary_release_date.desc';
+        else if (sort === 'title') discoverSort = 'original_title.asc';
 
-      listData = await tmdbFetch<TmdbMovieListResponse>('/discover/movie', {
-        language: 'en-US',
-        page,
-        include_adult: 'false',
-        sort_by: discoverSort,
-        'vote_count.gte': sort === 'rating' ? 200 : undefined,
-        with_genres: matchedGenre ? String(matchedGenre.id) : undefined,
-      });
-    } else if (sort === 'rating') {
-      listData = await tmdbFetch<TmdbMovieListResponse>('/movie/top_rated', {
-        language: 'en-US',
-        page,
-      });
-    } else if (sort === 'year' || sort === 'title') {
-      listData = await tmdbFetch<TmdbMovieListResponse>('/discover/movie', {
-        language: 'en-US',
-        page,
-        include_adult: 'false',
-        sort_by: sort === 'year' ? 'primary_release_date.desc' : 'original_title.asc',
-        'vote_count.gte': 100,
-      });
-    } else {
-      listData = await tmdbFetch<TmdbMovieListResponse>('/movie/popular', {
-        language: 'en-US',
-        page,
-      });
+        listData = await tmdbFetch<TmdbMovieListResponse>('/discover/movie', {
+          language: 'en-US',
+          page,
+          include_adult: 'false',
+          sort_by: discoverSort,
+          'vote_count.gte': sort === 'rating' ? 200 : undefined,
+          with_genres: matchedGenre ? String(matchedGenre.id) : undefined,
+        });
+      } else if (sort === 'rating') {
+        listData = await tmdbFetch<TmdbMovieListResponse>('/movie/top_rated', {
+          language: 'en-US',
+          page,
+        });
+      } else if (sort === 'year' || sort === 'title') {
+        listData = await tmdbFetch<TmdbMovieListResponse>('/discover/movie', {
+          language: 'en-US',
+          page,
+          include_adult: 'false',
+          sort_by: sort === 'year' ? 'primary_release_date.desc' : 'original_title.asc',
+          'vote_count.gte': 100,
+        });
+      } else {
+        listData = await tmdbFetch<TmdbMovieListResponse>('/movie/popular', {
+          language: 'en-US',
+          page,
+        });
+      }
+
+      return listData;
     }
 
-    const movies: TmdbMovieRecord[] = (listData.results ?? []).map((item) => {
+    const firstSourcePage = (page - 1) * CATALOGUE_PAGE_BATCH + 1;
+    const firstList = await fetchListPage(firstSourcePage);
+    const sourceTotalPages = Math.min(firstList.total_pages ?? 1, TMDB_PAGE_LIMIT);
+    const remainingPageCount = Math.max(0, Math.min(
+      CATALOGUE_PAGE_BATCH - 1,
+      sourceTotalPages - firstSourcePage,
+    ));
+    const remainingLists = await Promise.all(
+      Array.from({ length: remainingPageCount }, (_, index) => fetchListPage(firstSourcePage + index + 1)),
+    );
+    const items = [firstList, ...remainingLists].flatMap((list) => list.results ?? []);
+    const uniqueItems = new Map(items.map(item => [item.id, item]));
+    // Rankings can repeat a title across source pages. Refill those holes, with
+    // a bounded number of extra requests, without changing the next page's start.
+    let refillPage = firstSourcePage + CATALOGUE_PAGE_BATCH;
+    while (items.length >= CATALOGUE_FILM_LIMIT && uniqueItems.size < CATALOGUE_FILM_LIMIT &&
+      refillPage <= sourceTotalPages && refillPage < firstSourcePage + CATALOGUE_PAGE_BATCH * 2) {
+      const refill = await fetchListPage(refillPage++);
+      for (const item of refill.results ?? []) {
+        if (!uniqueItems.has(item.id)) uniqueItems.set(item.id, item);
+        if (uniqueItems.size >= CATALOGUE_FILM_LIMIT) break;
+      }
+    }
+    const movies: TmdbMovieRecord[] = [...uniqueItems.values()].slice(0, CATALOGUE_FILM_LIMIT).map((item) => {
       const itemGenres = (item.genre_ids ?? [])
         .map((id) => genreMap.get(id))
         .filter((name): name is string => Boolean(name));
@@ -386,9 +437,39 @@ export function createTmdbClient(options?: {
     return {
       movies: filteredMovies,
       genres,
-      page: listData.page ?? page,
-      totalPages: Math.min(listData.total_pages ?? 1, 500),
+      page,
+      totalPages: Math.max(1, Math.ceil(sourceTotalPages / CATALOGUE_PAGE_BATCH)),
     };
+  }
+
+  function getMovieRecommendations(movieId: number): Promise<TmdbRecommendation[]> {
+    const cached = recommendationCache.get(movieId);
+    if (cached && cached.expiresAt > Date.now()) return cached.movies;
+    recommendationCache.delete(movieId);
+    if (recommendationCache.size >= RECOMMENDATION_CACHE_LIMIT) {
+      const oldest = recommendationCache.keys().next().value;
+      if (oldest !== undefined) recommendationCache.delete(oldest);
+    }
+
+    const movies = tmdbFetch<TmdbMovieListResponse>(
+      `/movie/${movieId}/recommendations`,
+      { language: 'en-US', page: 1 },
+      AbortSignal.timeout(5000),
+    ).then(({ results }) =>
+      (results ?? [])
+        .filter((movie) => !movie.adult && Number.isSafeInteger(movie.id) && movie.id > 0 && movie.title?.trim())
+        .map((movie) => ({
+          tmdbId: movie.id,
+          title: movie.title!.trim(),
+          releaseYear: parseReleaseYear(movie.release_date),
+          posterUrl: buildTmdbImageUrl(DEFAULT_IMAGE_BASE_URL, 'w500', movie.poster_path) ?? '',
+        })),
+    ).catch((err) => {
+      if (recommendationCache.get(movieId)?.movies === movies) recommendationCache.delete(movieId);
+      throw err;
+    });
+    recommendationCache.set(movieId, { expiresAt: Date.now() + CONFIG_TTL_MS, movies });
+    return movies;
   }
 
   async function getMovieDetail(movieId: number): Promise<TmdbMovieRecord> {
@@ -396,7 +477,7 @@ export function createTmdbClient(options?: {
       getImageConfig(),
       tmdbFetch<TmdbRawMovieDetail>(`/movie/${movieId}`, {
         language: 'en-US',
-        append_to_response: 'credits',
+        append_to_response: 'credits,videos',
       }),
     ]);
 
@@ -422,6 +503,11 @@ export function createTmdbClient(options?: {
     );
 
     const primaryCountry = detail.production_countries?.[0]?.name || 'International';
+    const trailer = detail.videos?.results?.find(
+      (video) =>
+        video.site === 'YouTube' && video.type === 'Trailer' && video.official === true &&
+        /^[A-Za-z0-9_-]{11}$/.test(video.key ?? ''),
+    );
 
     return {
       tmdbId: detail.id,
@@ -443,6 +529,7 @@ export function createTmdbClient(options?: {
           : null,
       tmdbVoteCount: Number(detail.vote_count ?? 0),
       cast,
+      trailerKey: trailer?.key ?? null,
     };
   }
 
@@ -450,5 +537,6 @@ export function createTmdbClient(options?: {
     getGenres,
     browseMovies,
     getMovieDetail,
+    getMovieRecommendations,
   };
 }

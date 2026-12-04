@@ -9,9 +9,11 @@ import {
   type IdTokenVerifier,
 } from './auth.ts';
 import { upsertFilmFromTmdb } from './db.ts';
+import { createFilmChat } from './film-chat.ts';
+import { summarizeRatings, type ReviewStore } from './reviews.ts';
 import { createAutoWatchlistStore, type WatchlistStore } from './watchlist.ts';
 import { createTmdbClient, TmdbApiError, type TmdbClient, type TmdbMovieRecord } from './tmdb.ts';
-import type { FilmDetail, FilmSummary, ReviewItem, WatchlistEntry } from '../types/cinema.ts';
+import type { FilmDetail, FilmRecommendation, FilmSummary, ReviewItem, WatchlistEntry } from '../types/cinema.ts';
 
 interface StoredFilmRow {
   id: number;
@@ -77,16 +79,26 @@ function handleApiError(res: express.Response, err: unknown, fallbackMessage: st
     res.status(err.status).json({ error: err.message, code: err.code });
     return;
   }
+  if (typeof (err as { code?: unknown } | null)?.code === 'number') {
+    res.status(503).json({ error: 'Saved film data is temporarily unavailable.', code: 'STORAGE_UNAVAILABLE' });
+    return;
+  }
   const message = err instanceof Error ? err.message : fallbackMessage;
   res.status(500).json({ error: message, code: 'INTERNAL_ERROR' });
 }
 
 export function createApp(
   db: DatabaseSync,
-  options?: { tmdbClient?: TmdbClient; verifyIdToken?: IdTokenVerifier; watchlistStore?: WatchlistStore },
+  options?: {
+    tmdbClient?: TmdbClient;
+    verifyIdToken?: IdTokenVerifier;
+    watchlistStore?: WatchlistStore;
+    reviewStore?: ReviewStore;
+  },
 ): express.Express {
   const tmdb = options?.tmdbClient ?? createTmdbClient();
   const watchlist = options?.watchlistStore ?? createAutoWatchlistStore(db);
+  const reviewStore = options?.reviewStore;
   const app = express();
   // CSP is production-only: the Vite dev server relies on inline scripts and HMR websockets.
   app.use(
@@ -100,6 +112,7 @@ export function createApp(
                 styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
                 fontSrc: ['https://fonts.gstatic.com'],
                 imgSrc: ["'self'", 'data:', 'https://image.tmdb.org'],
+                frameSrc: ['https://www.youtube-nocookie.com'],
                 connectSrc: ["'self'", 'https://identitytoolkit.googleapis.com', 'https://securetoken.googleapis.com'],
               },
             }
@@ -115,7 +128,23 @@ export function createApp(
       res.status(503).json({ status: 'unavailable' });
     }
   });
-  app.use(attachAuthUser(db, options?.verifyIdToken ?? createFirebaseVerifier()));
+  app.use(attachAuthUser(reviewStore ? null : db, options?.verifyIdToken ?? createFirebaseVerifier()));
+
+  const answerFilmChat = createFilmChat(tmdb);
+  // Read-only and public: works on Vercel even without persistent user storage.
+  app.get('/api/chat', async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    const message = req.query.message;
+    if (typeof message !== 'string' || !message.trim() || message.length > 500) {
+      res.status(400).json({ error: 'Enter a film request between 1 and 500 characters.', code: 'INVALID_CHAT_MESSAGE' });
+      return;
+    }
+    try {
+      res.json(await answerFilmChat(message.trim()));
+    } catch (err) {
+      handleApiError(res, err, 'Film suggestions are temporarily unavailable. Please try again.');
+    }
+  });
 
   async function ensureFilmRecord(slugOrId: string): Promise<{ dbFilmId: number; tmdbMovie?: TmdbMovieRecord } | null> {
     const numericId = Number(slugOrId);
@@ -159,6 +188,76 @@ export function createApp(
     res.json({ user: authReq.user ?? null });
   });
 
+  app.get('/api/recommendations', requireAuth, async (req, res) => {
+    const { user, firebaseUid } = req as AuthenticatedRequest;
+    res.set('Cache-Control', 'private, no-store');
+
+    try {
+      const savedKeys = reviewStore
+        ? new Set((await watchlist.list(firebaseUid!)).map((entry) => entry.filmKey))
+        : await loadWatchlistKeys(firebaseUid);
+      const ratedFilms = reviewStore ? await reviewStore.listRatedFilms(firebaseUid!) : db.prepare(`
+        SELECT f.tmdb_id AS tmdbId, f.title, r.rating
+        FROM reviews r
+        JOIN films f ON f.id = r.film_id
+        WHERE r.user_id = ? AND f.tmdb_id IS NOT NULL
+        ORDER BY r.updated_at DESC, r.id DESC
+      `).all(user!.id) as Array<{ tmdbId: number; title: string; rating: number }>;
+
+      const ratedIds = new Set(ratedFilms.map((film) => film.tmdbId));
+      const excluded = new Set([...ratedIds, ...[...savedKeys].map(Number)]);
+
+      const seeds: Array<{ tmdbId: number; title?: string; source: 'rated' | 'saved' }> = ratedFilms
+        .filter((film) => film.rating >= 4)
+        .slice(0, 3)
+        .map((film) => ({ ...film, source: 'rated' }));
+
+      if (seeds.length < 3) {
+        const lookupTitle = db.prepare('SELECT title FROM films WHERE tmdb_id = ?');
+        for (const key of savedKeys) {
+          if (seeds.length === 3) break;
+          const tmdbId = Number(key);
+          if (!Number.isSafeInteger(tmdbId) || tmdbId < 1 || ratedIds.has(tmdbId)) {
+            continue;
+          }
+          const film = lookupTitle.get(tmdbId) as { title: string } | undefined;
+          seeds.push({ tmdbId, title: film?.title, source: 'saved' });
+        }
+      }
+
+      const results = await Promise.allSettled(seeds.map((seed) => tmdb.getMovieRecommendations(seed.tmdbId)));
+      const candidates = new Map<number, { movie: FilmRecommendation; matches: number; score: number }>();
+      results.forEach((result, index) => {
+        if (result.status !== 'fulfilled') return;
+        const seed = seeds[index];
+        const reason = seed.title
+          ? `Because you ${seed.source === 'rated' ? 'liked' : 'saved'} ${seed.title}`
+          : 'Because of a film on your watchlist';
+        const seen = new Set<number>();
+        result.value.forEach((movie, rank) => {
+          if (excluded.has(movie.tmdbId) || seen.has(movie.tmdbId)) return;
+          seen.add(movie.tmdbId);
+          const score = 1 / (rank + 1);
+          const candidate = candidates.get(movie.tmdbId);
+          if (candidate) {
+            candidate.matches++;
+            candidate.score += score;
+          } else {
+            candidates.set(movie.tmdbId, { movie: { ...movie, reason }, matches: 1, score });
+          }
+        });
+      });
+
+      const recommendations = [...candidates.values()]
+        .sort((a, b) => b.matches - a.matches || b.score - a.score)
+        .slice(0, 6)
+        .map(({ movie }) => movie);
+      res.json({ recommendations });
+    } catch (err) {
+      handleApiError(res, err, 'Unable to load recommendations.');
+    }
+  });
+
   // Films: Browse TMDB catalogue overlaid with Cinema Gate member ratings & watchlist state
   app.get('/api/films', async (req, res) => {
     const authReq = req as AuthenticatedRequest;
@@ -175,12 +274,16 @@ export function createApp(
       const result = await tmdb.browseMovies({ genre, q: search, sort, page });
 
       const tmdbIds = result.movies.map((m) => m.tmdbId);
-      const localStats = new Map<
+      const filmStats = new Map<
         number,
         { id: number; averageRating: number | null; reviewCount: number }
       >();
 
-      if (tmdbIds.length > 0) {
+      if (reviewStore) {
+        for (const [id, summary] of await reviewStore.getSummaries(tmdbIds)) {
+          filmStats.set(id, { id, ...summary });
+        }
+      } else if (tmdbIds.length > 0) {
         const placeholders = tmdbIds.map(() => '?').join(',');
         const rows = db
           .prepare(
@@ -204,7 +307,7 @@ export function createApp(
         }>;
 
         for (const row of rows) {
-          localStats.set(row.tmdb_id, {
+          filmStats.set(row.tmdb_id, {
             id: row.id,
             averageRating:
               row.average_rating !== null ? Number(Number(row.average_rating).toFixed(1)) : null,
@@ -214,7 +317,7 @@ export function createApp(
       }
 
       const films: FilmSummary[] = result.movies.map((movie) => {
-        const stats = localStats.get(movie.tmdbId);
+        const stats = filmStats.get(movie.tmdbId);
         return {
           id: stats?.id ?? movie.tmdbId,
           tmdbId: movie.tmdbId,
@@ -287,6 +390,22 @@ export function createApp(
       }
       filmRow.in_watchlist = savedKeys.has(String(filmRow.tmdb_id ?? filmRow.id)) ? 1 : 0;
 
+      if (reviewStore && filmRow.tmdb_id !== null) {
+        const reviews = await reviewStore.listForFilm(filmRow.tmdb_id, authReq.firebaseUid);
+        const summary = summarizeRatings(reviews.reduce((sum, review) => sum + review.rating, 0), reviews.length);
+        const film: FilmDetail = {
+          ...mapStoredFilmRow(filmRow),
+          ...summary,
+          id: filmRow.tmdb_id,
+          cast: resolved.tmdbMovie?.cast ?? [],
+          trailerKey: resolved.tmdbMovie?.trailerKey ?? null,
+          reviews,
+          userReview: reviews.find((review) => review.isOwner) ?? null,
+        };
+        res.json({ film });
+        return;
+      }
+
       const reviewRows = db
         .prepare(
           `
@@ -327,6 +446,7 @@ export function createApp(
       const detail: FilmDetail = {
         ...mapStoredFilmRow(filmRow),
         cast: resolved.tmdbMovie?.cast ?? [],
+        trailerKey: resolved.tmdbMovie?.trailerKey ?? null,
         reviews,
         userReview: reviews.find((r) => r.isOwner) ?? null,
       };
@@ -359,6 +479,18 @@ export function createApp(
       }
       if (comment.length < 3 || comment.length > 2000) {
         res.status(400).json({ error: 'Review must be between 3 and 2000 characters.' });
+        return;
+      }
+
+      if (reviewStore) {
+        const movie = resolved.tmdbMovie;
+        if (!movie) {
+          res.status(503).json({ error: 'Movie details are unavailable. Try saving your review again.' });
+          return;
+        }
+        res.json(await reviewStore.save(authReq.firebaseUid!, {
+          tmdbId: movie.tmdbId, title: movie.title, authorName: authReq.user!.name, rating, comment,
+        }));
         return;
       }
 
@@ -418,11 +550,29 @@ export function createApp(
   });
 
   // Reviews: Delete authenticated user's review
-  app.delete('/api/films/:slug/review', requireAuth, (req, res) => {
+  app.delete('/api/films/:slug/review', requireAuth, async (req, res) => {
     const authReq = req as unknown as AuthenticatedRequest;
     const userId = authReq.user!.id;
     const slug = req.params.slug;
     const numericId = Number(slug);
+
+    if (reviewStore) {
+      if (!/^[1-9]\d*$/.test(slug) || !Number.isSafeInteger(numericId)) {
+        res.status(404).json({ error: 'Movie not found.' });
+        return;
+      }
+      try {
+        const summary = await reviewStore.remove(authReq.firebaseUid!, numericId);
+        if (!summary) {
+          res.status(404).json({ error: 'No review found to delete.' });
+          return;
+        }
+        res.json({ ok: true, ...summary });
+      } catch (err) {
+        handleApiError(res, err, 'Unable to delete review.');
+      }
+      return;
+    }
 
     const film = db
       .prepare('SELECT id FROM films WHERE slug = ? OR tmdb_id = ?')
@@ -490,9 +640,10 @@ export function createApp(
       }
 
       const byKey = new Map(rows.map((r) => [String(r.tmdb_id ?? r.id), r]));
+      const stats = await reviewStore?.getSummaries(rows.flatMap((row) => row.tmdb_id === null ? [] : [row.tmdb_id]));
       const items: WatchlistEntry[] = saved.flatMap((entry) => {
         const row = byKey.get(entry.filmKey);
-        return row ? [{ ...mapStoredFilmRow(row), addedAt: entry.addedAt }] : [];
+        return row ? [{ ...mapStoredFilmRow(row), ...stats?.get(row.tmdb_id!), addedAt: entry.addedAt }] : [];
       });
 
       res.json({ watchlist: items });
@@ -528,6 +679,16 @@ export function createApp(
     const uid = (req as AuthenticatedRequest).firebaseUid!;
     const slug = req.params.slug;
     const numericId = Number(slug);
+
+    if (reviewStore && /^[1-9]\d*$/.test(slug) && Number.isSafeInteger(numericId)) {
+      try {
+        await watchlist.remove(uid, slug);
+        res.json({ inWatchlist: false });
+      } catch (err) {
+        handleApiError(res, err, 'Unable to update watchlist.');
+      }
+      return;
+    }
 
     const film = db
       .prepare('SELECT COALESCE(tmdb_id, id) AS key FROM films WHERE slug = ? OR tmdb_id = ?')

@@ -2,7 +2,9 @@ import { useCallback, useEffect, useState } from 'react';
 import { AuthModal } from './components/AuthModal.tsx';
 import { CatalogueView } from './components/CatalogueView.tsx';
 import { FilmDetailView } from './components/FilmDetailView.tsx';
+import { FilmChatbot } from './components/FilmChatbot.tsx';
 import { Header, type ActiveRoute } from './components/Header.tsx';
+import { Recommendations } from './components/Recommendations.tsx';
 import { WatchlistView } from './components/WatchlistView.tsx';
 import { AuthProvider, useAuth } from './context/AuthContext.tsx';
 import { ApiError, api } from './lib/api.ts';
@@ -35,6 +37,7 @@ function CinemaAppShell() {
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [topRatedHighlight, setTopRatedHighlight] = useState(false);
+  const [recommendationRevision, setRecommendationRevision] = useState(0);
 
   const fetchCatalogue = useCallback(async () => {
     setLoading(true);
@@ -67,6 +70,11 @@ function CinemaAppShell() {
     void fetchCatalogue();
   }, [fetchCatalogue, authLoading, user?.id]);
 
+  const handleFilmChanged = () => {
+    setRecommendationRevision((revision) => revision + 1);
+    void fetchCatalogue();
+  };
+
   useEffect(() => {
     const onPopState = () => {
       setPathname(window.location.pathname);
@@ -97,7 +105,10 @@ function CinemaAppShell() {
     async (film: FilmSummary) => {
       if (!user) {
         openAuthModal('login', () => {
-          void api.addToWatchlist(film.slug).then(() => fetchCatalogue());
+          void api.addToWatchlist(film.slug).then(() => {
+            setRecommendationRevision((revision) => revision + 1);
+            return fetchCatalogue();
+          }).catch((err) => console.error('Failed to update watchlist:', err));
         });
         return;
       }
@@ -113,6 +124,7 @@ function CinemaAppShell() {
             item.slug === film.slug ? { ...item, inWatchlist: !film.inWatchlist } : item,
           ),
         );
+        setRecommendationRevision((revision) => revision + 1);
       } catch (err) {
         console.error('Failed to update watchlist:', err);
       }
@@ -135,13 +147,14 @@ function CinemaAppShell() {
           <WatchlistView
             onOpenFilm={(slug) => navigate(`/films/${encodeURIComponent(slug)}`)}
             onBrowseCatalogue={() => navigate('/', 'popular')}
-            onWatchlistChanged={() => void fetchCatalogue()}
+            onWatchlistChanged={handleFilmChanged}
           />
         ) : route.view === 'film' && route.slug ? (
           <FilmDetailView
+            key={route.slug}
             slug={route.slug}
             onBack={() => navigate('/')}
-            onFilmChanged={() => void fetchCatalogue()}
+            onFilmChanged={handleFilmChanged}
           />
         ) : (
           <CatalogueView
@@ -155,6 +168,15 @@ function CinemaAppShell() {
             sortBy={sortBy}
             page={page}
             totalPages={totalPages}
+            recommendations={
+              user && !authLoading && page === 1 && sortBy === 'popular' && selectedGenre === 'All' &&
+              !searchQuery.trim() ? (
+                <Recommendations
+                  key={`${user.id}:${recommendationRevision}`}
+                  onOpenFilm={(slug) => navigate(`/films/${encodeURIComponent(slug)}`)}
+                />
+              ) : null
+            }
             onGenreChange={(nextGenre) => {
               setSelectedGenre(nextGenre);
               setPage(1);
@@ -212,6 +234,7 @@ function CinemaAppShell() {
       </footer>
 
       <AuthModal />
+      <FilmChatbot genres={genres} onOpenFilm={(slug) => navigate(`/films/${encodeURIComponent(slug)}`)} />
     </div>
   );
 }

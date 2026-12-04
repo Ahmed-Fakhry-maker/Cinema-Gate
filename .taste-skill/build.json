@@ -1,0 +1,11 @@
+{
+ "page": null,
+ "url": "http://localhost:3000/",
+ "root": null,
+ "kind": "software",
+ "category": "film catalogue",
+ "primary": "Explore Film",
+ "rounds": 3,
+ "start": "2026-12-04T20:29:59.070Z",
+ "by": "gate.mjs --start"
+}
