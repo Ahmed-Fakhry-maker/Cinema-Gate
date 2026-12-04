@@ -231,6 +231,83 @@ describe('TMDB API Client Conventions', () => {
     assert.ok(calls.every((c) => c.headers.Authorization === 'Bearer eyJhbGciOiJIUzI1NiJ9.mock-v4-token.sig'));
   });
 
+  it('groups consecutive TMDB pages into 60-film catalogue pages without skipping titles', async () => {
+    const requestedPages: number[] = [];
+    const client = createTmdbClient({
+      apiKey: 'test',
+      fetchImpl: async (input) => {
+        const url = new URL(String(input));
+        if (url.pathname.endsWith('/configuration')) return Response.json({});
+        if (url.pathname.endsWith('/genre/movie/list')) return Response.json({ genres: [] });
+        assert.equal(url.pathname, '/3/movie/popular');
+        const page = Number(url.searchParams.get('page'));
+        requestedPages.push(page);
+        return Response.json({
+          page, total_pages: 500,
+          results: Array.from({ length: 20 }, (_, i) => ({ id: (page - 1) * 20 + i + 1 })),
+        });
+      },
+    });
+    const first = await client.browseMovies({ page: 1 });
+    const second = await client.browseMovies({ page: 2 });
+    assert.equal(first.movies.length, 60);
+    assert.equal(second.movies.length, 60);
+    assert.deepEqual(first.movies.map(m => m.tmdbId), Array.from({ length: 60 }, (_, i) => i + 1));
+    assert.deepEqual(second.movies.map(m => m.tmdbId), Array.from({ length: 60 }, (_, i) => i + 61));
+    assert.equal(second.page, 2);
+    assert.equal(second.totalPages, 167);
+    const last = await client.browseMovies({ page: 167 });
+    assert.equal(last.movies.length, 40);
+    assert.equal(last.movies[39].tmdbId, 10_000);
+    assert.deepEqual(requestedPages, [1, 2, 3, 4, 5, 6, 499, 500]);
+  });
+
+  it('refills duplicate titles without leaving holes in a full catalogue page', async () => {
+    const requestedPages: number[] = [];
+    const client = createTmdbClient({
+      apiKey: 'test',
+      fetchImpl: async (input) => {
+        const url = new URL(String(input));
+        if (url.pathname.endsWith('/configuration')) return Response.json({});
+        if (url.pathname.endsWith('/genre/movie/list')) return Response.json({ genres: [] });
+        const page = Number(url.searchParams.get('page'));
+        requestedPages.push(page);
+        return Response.json({ page, total_pages: 10, results: Array.from({ length: 20 }, (_, i) => ({
+          id: page === 2 && i === 0 ? 1 : (page - 1) * 20 + i + 1,
+        })) });
+      },
+    });
+    const result = await client.browseMovies({});
+    assert.equal(result.movies.length, 60);
+    assert.equal(new Set(result.movies.map(m => m.tmdbId)).size, 60);
+    assert.equal(result.movies[59].tmdbId, 61);
+    assert.deepEqual(requestedPages, [1, 2, 3, 4]);
+  });
+
+  it('preserves search and genre sort parameters across a short final batch', async () => {
+    const calls: URL[] = [];
+    const client = createTmdbClient({
+      apiKey: 'test',
+      fetchImpl: async (input) => {
+        const url = new URL(String(input));
+        if (url.pathname.endsWith('/configuration')) return Response.json({});
+        if (url.pathname.endsWith('/genre/movie/list')) return Response.json({ genres: [{ id: 18, name: 'Drama' }] });
+        calls.push(url);
+        const page = Number(url.searchParams.get('page'));
+        return Response.json({ page, total_pages: 5, results: [{ id: page, genre_ids: [18] }] });
+      },
+    });
+    const search = await client.browseMovies({ q: 'home', page: 2 });
+    assert.equal(search.totalPages, 2);
+    assert.deepEqual(search.movies.map(m => m.tmdbId), [4, 5]);
+    assert.ok(calls.every(url => url.pathname === '/3/search/movie' && url.searchParams.get('query') === 'home'));
+    calls.length = 0;
+    await client.browseMovies({ genre: 'Drama', sort: 'rating' });
+    assert.deepEqual(calls.map(url => url.searchParams.get('page')), ['1', '2', '3']);
+    assert.ok(calls.every(url => url.pathname === '/3/discover/movie' &&
+      url.searchParams.get('with_genres') === '18' && url.searchParams.get('sort_by') === 'vote_average.desc'));
+  });
+
   it('selects an official YouTube trailer and deduplicates concurrent recommendation requests', async () => {
     let recommendationRequests = 0;
     const client = createTmdbClient({
@@ -305,6 +382,12 @@ describe('Cinema Gate Core Flows', () => {
     const body = (await res.json()) as Record<string, unknown>;
     return { status: res.status, body };
   }
+
+  it('reports database readiness without authentication', async () => {
+    const result = await apiFetch('/api/health');
+    assert.equal(result.status, 200);
+    assert.equal(result.body.status, 'ok');
+  });
 
   it('keeps recommendations private and recomputes them from the latest ratings and watchlist', async () => {
     const token = 'uid-recommendations|recommendations@cinemagate.example|Reviewer';

@@ -9,6 +9,7 @@ import {
   type IdTokenVerifier,
 } from './auth.ts';
 import { upsertFilmFromTmdb } from './db.ts';
+import { createFilmChat } from './film-chat.ts';
 import { summarizeRatings, type ReviewStore } from './reviews.ts';
 import { createAutoWatchlistStore, type WatchlistStore } from './watchlist.ts';
 import { createTmdbClient, TmdbApiError, type TmdbClient, type TmdbMovieRecord } from './tmdb.ts';
@@ -119,7 +120,31 @@ export function createApp(
     }),
   );
   app.use(express.json({ limit: '32kb' }));
+  app.get('/api/health', (_req, res) => {
+    try {
+      db.prepare('SELECT 1').get();
+      res.set('Cache-Control', 'no-store').json({ status: 'ok' });
+    } catch {
+      res.status(503).json({ status: 'unavailable' });
+    }
+  });
   app.use(attachAuthUser(reviewStore ? null : db, options?.verifyIdToken ?? createFirebaseVerifier()));
+
+  const answerFilmChat = createFilmChat(tmdb);
+  // Read-only and public: works on Vercel even without persistent user storage.
+  app.get('/api/chat', async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    const message = req.query.message;
+    if (typeof message !== 'string' || !message.trim() || message.length > 500) {
+      res.status(400).json({ error: 'Enter a film request between 1 and 500 characters.', code: 'INVALID_CHAT_MESSAGE' });
+      return;
+    }
+    try {
+      res.json(await answerFilmChat(message.trim()));
+    } catch (err) {
+      handleApiError(res, err, 'Film suggestions are temporarily unavailable. Please try again.');
+    }
+  });
 
   async function ensureFilmRecord(slugOrId: string): Promise<{ dbFilmId: number; tmdbMovie?: TmdbMovieRecord } | null> {
     const numericId = Number(slugOrId);
@@ -156,11 +181,6 @@ export function createApp(
       return new Set();
     }
   }
-
-  // Health check
-  app.get('/api/health', (_req, res) => {
-    res.json({ ok: true });
-  });
 
   // Auth: Current user (sign-up/login/logout now happen in the browser via Firebase)
   app.get('/api/auth/me', (req, res) => {

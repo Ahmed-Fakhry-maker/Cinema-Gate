@@ -65,6 +65,11 @@ test('Vercel entry point serves API routes without filesystem storage', async ()
     assert.equal(films.status, 503);
     assert.equal((await films.json()).code, 'TMDB_KEY_MISSING');
 
+    // Chat is read-only and must not require Firestore, including on cold instances.
+    const chat = await fetch(`${base}/api/chat?message=top+5+comedies`);
+    assert.equal(chat.status, 503);
+    assert.equal((await chat.json()).code, 'TMDB_KEY_MISSING');
+
     const save = await fetch(`${base}/api/watchlist/550`, { method: 'POST' });
     assert.equal(save.status, 503);
     assert.equal((await save.json()).code, 'PERSISTENT_STORAGE_REQUIRED');

@@ -69,3 +69,12 @@ export interface FilmRecommendation {
 export interface WatchlistEntry extends FilmSummary {
   addedAt: string;
 }
+
+export type ChatFilm = Pick<FilmSummary,
+  'tmdbId' | 'slug' | 'title' | 'releaseYear' | 'posterUrl' | 'plotBrief' | 'tmdbRating' | 'tmdbVoteCount'>;
+
+export interface FilmChatResponse {
+  reply: string;
+  genres: string[];
+  groups: Array<{ category: string; films: ChatFilm[] }>;
+}

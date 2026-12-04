@@ -7,8 +7,8 @@ A sleek, full-stack movie browsing website powered by The Movie Database (TMDB) 
 - **Frontend:** React 19, TypeScript, Vite, Tailwind CSS v4
 - **Backend:** Node.js + Express (`server.ts`, `src/server/*`)
 - **External Movie Data:** TMDB API v3 (`https://api.themoviedb.org/3`) via server-side proxy routes (`src/server/tmdb.ts`)
-- **Database:** SQLite (`node:sqlite` `DatabaseSync`) stored in `data/cinema.db` for accounts, member reviews, and watchlists
-- **Authentication:** Salted `scrypt` password hashing and HMAC-SHA256 signed `HttpOnly` session cookies (`node:crypto`)
+- **Database:** SQLite (`node:sqlite` `DatabaseSync`) stored in `data/cinema.db` for local account records, member reviews, and watchlists (optional Firestore watchlist storage)
+- **Authentication:** Firebase Authentication with server-verified ID tokens
 - **Testing:** Node.js native test runner (`tsx --test`)
 
 ## Configuring Your TMDB API Key
@@ -30,6 +30,8 @@ Both TMDB authentication formats documented in the TMDB Getting Started guide ar
 
 ## Running Locally
 
+Requires Node.js 24 LTS.
+
 1. **Install dependencies:**
    ```bash
    npm install
@@ -50,3 +52,13 @@ Both TMDB authentication formats documented in the TMDB Getting Started guide ar
    npm run build
    npm start
    ```
+
+## Film Guide chatbot
+
+Use **Ask Film Guide** on any page for the top five films in a category. Try “top 5 comedies”, “top 5 sci-fi films”, or “top 5 in every category”; the category menu uses the website’s live genres. Each result links to its Cinema Gate film page and includes its TMDB rating and catalog overview.
+
+The public, read-only `GET /api/chat?message=...` endpoint uses the same TMDB client and Top Rated queries as the catalog (genre rankings require at least 200 votes). Results are cached for five minutes, with up to four concurrent category queries. It requires the existing `TMDB_API_KEY` and no separate AI key or sign-in. The guide handles category recommendations; other requests receive category help.
+
+## Deployment
+
+Production is configured for Render with one Node.js service and a persistent SQLite disk. See [DEPLOYMENT.md](DEPLOYMENT.md) for setup, verification, backups, and rollback.

@@ -63,10 +63,8 @@ export function CatalogueView({
     setHeroBackdropFailed(false);
   }, [featuredFilm?.backdropUrl]);
 
-  const gridFilms = useMemo(() => {
-    if (!featuredFilm) return safeFilms;
-    return safeFilms.filter((f) => f.tmdbId !== featuredFilm.tmdbId);
-  }, [safeFilms, featuredFilm]);
+  // Keep the spotlight title in the catalogue so every full page fills its rows.
+  const gridFilms = safeFilms;
 
   const handleWatchlistClick = async (film: FilmSummary) => {
     setBusySlug(film.slug);
@@ -98,7 +96,7 @@ export function CatalogueView({
           <div className="absolute inset-0 bg-gradient-to-t from-[#0B0D11] via-[#0B0D11]/65 to-[#0B0D11]/30" />
           <div className="absolute inset-0 bg-gradient-to-r from-[#0B0D11]/95 via-[#0B0D11]/70 to-transparent" />
 
-          <div className="relative max-w-7xl mx-auto px-4 sm:px-8 py-12 sm:py-16 lg:py-20 grid grid-cols-1 lg:grid-cols-12 gap-8 items-end">
+          <div className="relative max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-16 lg:py-20 grid grid-cols-1 lg:grid-cols-12 gap-8 items-end">
             <div className="lg:col-span-8">
               <div className="flex flex-wrap items-center gap-2 text-xs uppercase tracking-widest text-[#D4D4D8] font-medium">
                 <span className="text-[#E5A00D]">Featured</span>
@@ -175,7 +173,7 @@ export function CatalogueView({
         </section>
       )}
 
-      <div className="max-w-7xl mx-auto px-4 sm:px-8 pt-8 sm:pt-10">
+      <div className="max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8 pt-8 sm:pt-10">
         {recommendations}
         {/* Filter, Search, and Sort Toolbar */}
         <section className="pb-6 border-b border-white/10 flex flex-col gap-4">
@@ -249,12 +247,12 @@ export function CatalogueView({
         {/* Loading / Error / Empty / Poster Grid */}
         <section className="pt-8">
           {loading ? (
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-6 sm:gap-7">
-              {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((idx) => (
-                <div key={idx} className="animate-pulse">
+            <div className="film-grid" aria-label="Loading movies" aria-busy="true">
+              {Array.from({ length: 12 }, (_, idx) => (
+                <div key={idx} className="min-w-0 animate-pulse">
                   <div className="aspect-[2/3] w-full rounded-xl bg-[#131720] border border-white/10" />
                   <div className="h-3 w-24 bg-[#181C26] mt-3 rounded" />
-                  <div className="h-5 w-36 bg-[#181C26] mt-2 rounded" />
+                  <div className="h-5 w-3/4 bg-[#181C26] mt-2 rounded" />
                 </div>
               ))}
             </div>
@@ -300,9 +298,9 @@ export function CatalogueView({
             </div>
           ) : (
             <>
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-x-5 sm:gap-x-7 gap-y-10">
+              <div className="film-grid" aria-label="Movies">
                 {gridFilms.map((film) => (
-                  <article key={film.tmdbId} className="group flex flex-col">
+                  <article key={film.tmdbId} className="group min-w-0 flex flex-col">
                     <button
                       type="button"
                       onClick={() => onOpenFilm(film.slug)}
@@ -317,7 +315,7 @@ export function CatalogueView({
 
                     <div className="mt-3.5 flex-1 flex flex-col justify-between">
                       <div>
-                        <div className="flex items-center gap-1.5 text-xs text-[#A1A1AA]">
+                        <div className="flex min-w-0 items-center gap-1.5 text-xs text-[#A1A1AA]">
                           <span className="font-mono tabular-nums">
                             {film.releaseYear > 0 ? film.releaseYear : 'TBA'}
                           </span>
@@ -336,7 +334,7 @@ export function CatalogueView({
                         </h3>
                       </div>
 
-                      <div className="mt-3 pt-2.5 border-t border-white/10 flex items-center justify-between gap-2">
+                      <div className="mt-3 pt-2.5 border-t border-white/10 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
                         {film.reviewCount > 0 ? (
                           <StarRatingDisplay rating={film.averageRating} reviewCount={film.reviewCount} />
                         ) : film.tmdbRating !== null ? (

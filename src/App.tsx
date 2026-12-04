@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { AuthModal } from './components/AuthModal.tsx';
 import { CatalogueView } from './components/CatalogueView.tsx';
 import { FilmDetailView } from './components/FilmDetailView.tsx';
+import { FilmChatbot } from './components/FilmChatbot.tsx';
 import { Header, type ActiveRoute } from './components/Header.tsx';
 import { Recommendations } from './components/Recommendations.tsx';
 import { WatchlistView } from './components/WatchlistView.tsx';
@@ -233,6 +234,7 @@ function CinemaAppShell() {
       </footer>
 
       <AuthModal />
+      <FilmChatbot genres={genres} onOpenFilm={(slug) => navigate(`/films/${encodeURIComponent(slug)}`)} />
     </div>
   );
 }
