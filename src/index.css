@@ -21,6 +21,7 @@
     mask-image: linear-gradient(to right, transparent, #000 24px, #000 calc(100% - 24px), transparent);
   }
   .category-rail::-webkit-scrollbar { display: none; }
+  .category-group { display: flex; align-items: center; flex-shrink: 0; gap: inherit; }
   .category-rail[data-start="true"] { mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent); }
   .category-rail[data-end="true"] { mask-image: linear-gradient(to right, transparent, #000 24px); }
   .category-rail[data-start="true"][data-end="true"] { mask-image: none; }

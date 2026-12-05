@@ -8,16 +8,19 @@ interface CategorySliderProps {
 }
 
 // A slow, time-based drift stays consistent across different refresh rates.
-const DRIFT_PIXELS_PER_SECOND = 8;
+const DRIFT_PIXELS_PER_SECOND = 28;
 
 export function CategorySlider({ genres, selectedGenre, onGenreChange }: CategorySliderProps) {
   const railRef = useRef<HTMLDivElement>(null);
+  const groupRef = useRef<HTMLDivElement>(null);
+  const loopWidth = useRef(0);
   const resumeAt = useRef(0);
-  const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(false);
+  const [overflowing, setOverflowing] = useState(false);
   const [edges, setEdges] = useState({ start: true, end: true });
-  const overflowing = !edges.start || !edges.end;
+  const categories = ['All', ...genres.filter((genre) => genre !== 'All')];
+  const looping = overflowing && !reducedMotion;
 
   useEffect(() => {
     const media = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -29,83 +32,97 @@ export function CategorySlider({ genres, selectedGenre, onGenreChange }: Categor
 
   useEffect(() => {
     const rail = railRef.current;
-    if (!rail) return;
-    const update = () => {
+    const group = groupRef.current;
+    if (!rail || !group) return;
+    const updateEdges = () => {
       const start = rail.scrollLeft <= 1;
       const end = rail.scrollLeft >= rail.scrollWidth - rail.clientWidth - 1;
       setEdges((previous) => previous.start === start && previous.end === end ? previous : { start, end });
     };
+    const update = () => {
+      const styles = getComputedStyle(rail);
+      const width = group.getBoundingClientRect().width;
+      loopWidth.current = width + parseFloat(styles.columnGap);
+      setOverflowing(width > rail.clientWidth - parseFloat(styles.paddingLeft) - parseFloat(styles.paddingRight));
+      updateEdges();
+    };
     const observer = new ResizeObserver(update);
     observer.observe(rail);
     // Font loading and changing category names can resize the content independently.
-    for (const child of rail.children) observer.observe(child);
-    rail.addEventListener('scroll', update, { passive: true });
+    observer.observe(group);
+    rail.addEventListener('scroll', updateEdges, { passive: true });
     update();
     return () => {
       observer.disconnect();
-      rail.removeEventListener('scroll', update);
+      rail.removeEventListener('scroll', updateEdges);
     };
   }, [genres]);
 
   useEffect(() => {
     const rail = railRef.current;
-    if (!rail || hovered || focused || reducedMotion || !overflowing) return;
+    if (!rail || focused || !looping) return;
     let frame = 0;
     let previous = 0;
-    let direction = 1;
     let position = rail.scrollLeft;
+    let visible = true;
+    const observer = new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; });
+    observer.observe(rail);
     const tick = (time: number) => {
       const elapsed = previous ? Math.min(time - previous, 50) : 0;
       previous = time;
-      if (time >= resumeAt.current && !document.hidden) {
-        const limit = rail.scrollWidth - rail.clientWidth;
-        position = Math.max(0, Math.min(limit, position + direction * DRIFT_PIXELS_PER_SECOND * elapsed / 1000));
+      if (time >= resumeAt.current && !document.hidden && visible && loopWidth.current > 0) {
+        // The second copy fills the viewport while we wrap to the identical first copy.
+        position = (position + DRIFT_PIXELS_PER_SECOND * elapsed / 1000) % loopWidth.current;
         rail.scrollLeft = position;
-        if (position >= limit || position <= 0) {
-          direction *= -1;
-          resumeAt.current = time + 1800;
-        }
       } else {
         position = rail.scrollLeft;
       }
       frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
-  }, [hovered, focused, reducedMotion, overflowing]);
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+    };
+  }, [focused, looping]);
 
   const rest = () => { resumeAt.current = performance.now() + 4000; };
 
   return (
     <div className="category-slider" role="group" aria-label="Movie categories"
-      onPointerEnter={(event) => { if (event.pointerType !== 'touch') setHovered(true); }}
-      onPointerLeave={() => { setHovered(false); rest(); }}
       onFocusCapture={(event) => setFocused(event.target.matches(':focus-visible'))}
       onPointerDownCapture={() => setFocused(false)}
       onBlurCapture={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) { setFocused(false); rest(); }
       }}>
       <p className="category-slider-label">Browse by category</p>
-      <div className="category-rail" ref={railRef} data-start={edges.start} data-end={edges.end}
+      <div className="category-rail" ref={railRef} data-start={!looping && edges.start} data-end={!looping && edges.end}
         onPointerDown={rest} onWheel={rest}>
-        {['All', ...genres.filter((genre) => genre !== 'All')].map((genre) => {
-          const active = selectedGenre.toLowerCase() === genre.toLowerCase();
-          return (
-            <button key={genre} type="button" className="category-pill" aria-pressed={active}
-              onClick={() => { rest(); onGenreChange(genre); }}
-              onFocus={(event) => {
-                const rail = railRef.current;
-                if (!rail) return;
-                const button = event.currentTarget;
-                if (button.offsetLeft < rail.scrollLeft || button.offsetLeft + button.offsetWidth > rail.scrollLeft + rail.clientWidth) {
-                  rail.scrollTo({ left: button.offsetLeft - (rail.clientWidth - button.offsetWidth) / 2, behavior: 'instant' });
-                }
-              }}>
-              {active && <Check size={14} aria-hidden="true" />}
-              {genre === 'All' ? 'All movies' : genre}
-            </button>
-          );
-        })}
+        {[false, ...(looping ? [true] : [])].map((duplicate) => (
+          <div className="category-group" key={String(duplicate)} ref={duplicate ? undefined : groupRef}
+            aria-hidden={duplicate || undefined}>
+            {categories.map((genre) => {
+              const active = selectedGenre.toLowerCase() === genre.toLowerCase();
+              return (
+                <button key={genre} type="button" className="category-pill" aria-pressed={active}
+                  tabIndex={duplicate ? -1 : undefined}
+                  onClick={() => { rest(); onGenreChange(genre); }}
+                  onFocus={(event) => {
+                    const rail = railRef.current;
+                    if (!rail) return;
+                    const button = event.currentTarget;
+                    if (button.offsetLeft < rail.scrollLeft || button.offsetLeft + button.offsetWidth > rail.scrollLeft + rail.clientWidth) {
+                      rail.scrollTo({ left: button.offsetLeft - (rail.clientWidth - button.offsetWidth) / 2, behavior: 'instant' });
+                      rest();
+                    }
+                  }}>
+                  {active && <Check size={14} aria-hidden="true" />}
+                  {genre === 'All' ? 'All movies' : genre}
+                </button>
+              );
+            })}
+          </div>
+        ))}
       </div>
     </div>
   );
