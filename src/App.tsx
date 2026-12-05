@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AuthModal } from './components/AuthModal.tsx';
 import { CatalogueView } from './components/CatalogueView.tsx';
 import { FilmDetailView } from './components/FilmDetailView.tsx';
@@ -36,10 +36,13 @@ function CinemaAppShell() {
   const [sortBy, setSortBy] = useState<'popular' | 'rating' | 'year' | 'title'>('popular');
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
+  const [maxPage, setMaxPage] = useState(1);
+  const catalogueRequest = useRef(0);
   const [topRatedHighlight, setTopRatedHighlight] = useState(false);
   const [recommendationRevision, setRecommendationRevision] = useState(0);
 
   const fetchCatalogue = useCallback(async () => {
+    const requestId = ++catalogueRequest.current;
     setLoading(true);
     setError(null);
     setErrorCode(undefined);
@@ -50,10 +53,14 @@ function CinemaAppShell() {
         sort: sortBy,
         page,
       });
+      if (requestId !== catalogueRequest.current) return;
       setFilms(Array.isArray(res.films) ? res.films : []);
       setGenres(Array.isArray(res.genres) ? res.genres : []);
       setTotalPages(typeof res.totalPages === 'number' ? res.totalPages : 1);
+      setMaxPage(res.maxPage ?? res.totalPages ?? 1);
+      setPage(res.page);
     } catch (err) {
+      if (requestId !== catalogueRequest.current) return;
       if (err instanceof ApiError) {
         setError(err.message);
         setErrorCode(err.code);
@@ -61,13 +68,14 @@ function CinemaAppShell() {
         setError(err instanceof Error ? err.message : 'Unable to load movies.');
       }
     } finally {
-      setLoading(false);
+      if (requestId === catalogueRequest.current) setLoading(false);
     }
   }, [selectedGenre, searchQuery, sortBy, page]);
 
   useEffect(() => {
     if (authLoading) return;
     void fetchCatalogue();
+    return () => { catalogueRequest.current++; };
   }, [fetchCatalogue, authLoading, user?.id]);
 
   const handleFilmChanged = () => {
@@ -168,6 +176,7 @@ function CinemaAppShell() {
             sortBy={sortBy}
             page={page}
             totalPages={totalPages}
+            maxPage={maxPage}
             recommendations={
               user && !authLoading && page === 1 && sortBy === 'popular' && selectedGenre === 'All' &&
               !searchQuery.trim() ? (

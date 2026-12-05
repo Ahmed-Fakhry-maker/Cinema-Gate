@@ -46,7 +46,7 @@ export const api = {
     if (params?.sort) query.set('sort', params.sort);
     if (params?.page && params.page > 1) query.set('page', String(params.page));
     const qs = query.toString();
-    return request<{ films: FilmSummary[]; genres: string[]; page: number; totalPages: number }>(
+    return request<{ films: FilmSummary[]; genres: string[]; page: number; totalPages: number; maxPage?: number }>(
       `/api/films${qs ? `?${qs}` : ''}`,
     );
   },

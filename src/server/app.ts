@@ -346,6 +346,7 @@ export function createApp(
         genres: result.genres.map((g) => g.name),
         page: result.page,
         totalPages: result.totalPages,
+        maxPage: result.maxPage ?? result.totalPages,
       });
     } catch (err) {
       handleApiError(res, err, 'Unable to load movies from TMDB.');

@@ -22,6 +22,7 @@ interface CatalogueViewProps {
   sortBy: 'popular' | 'rating' | 'year' | 'title';
   page: number;
   totalPages: number;
+  maxPage?: number;
   recommendations?: ReactNode;
   onGenreChange: (genre: string) => void;
   onSearchChange: (q: string) => void;
@@ -43,6 +44,7 @@ export function CatalogueView({
   sortBy = 'popular',
   page = 1,
   totalPages = 1,
+  maxPage = totalPages,
   recommendations,
   onGenreChange,
   onSearchChange,
@@ -383,31 +385,38 @@ export function CatalogueView({
               </div>
 
               {totalPages > 1 && (
-                <div className="mt-12 pt-8 border-t border-white/10 flex items-center justify-between gap-4">
-                  <button
-                    type="button"
-                    disabled={page <= 1}
-                    onClick={() => onPageChange(page - 1)}
-                    className="px-4 py-2 text-sm font-medium text-white bg-[#131720] border border-white/15 rounded-lg hover:border-white/35 disabled:opacity-40 disabled:pointer-events-none inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-                  >
-                    <ChevronLeft className="w-4 h-4" />
-                    <span>Previous</span>
-                  </button>
+                <div className="mt-12 pt-8 border-t border-white/10">
+                  <div className="flex items-center justify-between gap-4">
+                    <button
+                      type="button"
+                      disabled={page <= 1}
+                      onClick={() => onPageChange(page - 1)}
+                      className="px-4 py-2 text-sm font-medium text-white bg-[#131720] border border-white/15 rounded-lg hover:border-white/35 disabled:opacity-40 disabled:pointer-events-none inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                      <span>Previous</span>
+                    </button>
 
-                  <span className="font-mono text-xs sm:text-sm text-[#A1A1AA] tabular-nums">
-                    Page {page} of {totalPages}
-                  </span>
+                    <span className="font-mono text-xs sm:text-sm text-[#A1A1AA] tabular-nums">
+                      Page {page} of {totalPages}
+                    </span>
 
-                  <button
-                    type="button"
-                    disabled={page >= totalPages}
-                    onClick={() => onPageChange(page + 1)}
-                    className="px-4 py-2 text-sm font-medium text-white bg-[#131720] border border-white/15 rounded-lg hover:border-white/35 disabled:opacity-40 disabled:pointer-events-none inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-                  >
-                    <span>Next</span>
-                    <ChevronRight className="w-4 h-4" />
-                  </button>
-                </div>
+                    <button
+                      type="button"
+                      disabled={page >= maxPage}
+                      onClick={() => onPageChange(page + 1)}
+                      className="px-4 py-2 text-sm font-medium text-white bg-[#131720] border border-white/15 rounded-lg hover:border-white/35 disabled:opacity-40 disabled:pointer-events-none inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                    >
+                      <span>Next</span>
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                  </div>
+                  {maxPage < totalPages && (
+                    <p className="mt-3 text-center text-xs text-[#A1A1AA]">
+                      TMDB allows browsing the first {maxPage} pages of these results.
+                    </p>
+                  )}
+                  </div>
               )}
             </>
           )}

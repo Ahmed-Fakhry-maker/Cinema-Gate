@@ -58,6 +58,7 @@ export interface TmdbBrowseResult {
   genres: GenreOption[];
   page: number;
   totalPages: number;
+  maxPage?: number;
 }
 
 export interface TmdbClient {
@@ -101,6 +102,7 @@ interface TmdbRawMovieListItem {
 interface TmdbMovieListResponse {
   page?: number;
   total_pages?: number;
+  total_results?: number;
   results?: TmdbRawMovieListItem[];
 }
 
@@ -308,7 +310,7 @@ export function createTmdbClient(options?: {
     sort?: 'rating' | 'popular' | 'year' | 'title';
     page?: number;
   }): Promise<TmdbBrowseResult> {
-    const page = Math.min(
+    let page = Math.min(
       Math.ceil(TMDB_PAGE_LIMIT / CATALOGUE_PAGE_BATCH),
       Math.max(1, Math.floor(params.page || 1)),
     );
@@ -370,8 +372,18 @@ export function createTmdbClient(options?: {
       return listData;
     }
 
-    const firstSourcePage = (page - 1) * CATALOGUE_PAGE_BATCH + 1;
-    const firstList = await fetchListPage(firstSourcePage);
+    let firstSourcePage = (page - 1) * CATALOGUE_PAGE_BATCH + 1;
+    let firstList = await fetchListPage(firstSourcePage);
+    // Count the selected result set before applying TMDB's navigation limit.
+    const totalPages = Math.max(1, firstList.total_results === undefined
+      ? Math.ceil((firstList.total_pages ?? 1) / CATALOGUE_PAGE_BATCH)
+      : Math.ceil(firstList.total_results / CATALOGUE_FILM_LIMIT));
+    const maxPage = Math.min(totalPages, Math.ceil(TMDB_PAGE_LIMIT / CATALOGUE_PAGE_BATCH));
+    if (page > maxPage) {
+      page = maxPage;
+      firstSourcePage = (page - 1) * CATALOGUE_PAGE_BATCH + 1;
+      firstList = await fetchListPage(firstSourcePage);
+    }
     const sourceTotalPages = Math.min(firstList.total_pages ?? 1, TMDB_PAGE_LIMIT);
     const remainingPageCount = Math.max(0, Math.min(
       CATALOGUE_PAGE_BATCH - 1,
@@ -438,7 +450,8 @@ export function createTmdbClient(options?: {
       movies: filteredMovies,
       genres,
       page,
-      totalPages: Math.max(1, Math.ceil(sourceTotalPages / CATALOGUE_PAGE_BATCH)),
+      totalPages,
+      maxPage,
     };
   }
 

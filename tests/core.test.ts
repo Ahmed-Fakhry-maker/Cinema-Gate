@@ -284,6 +284,54 @@ describe('TMDB API Client Conventions', () => {
     assert.deepEqual(requestedPages, [1, 2, 3, 4]);
   });
 
+  it('reports totals for the selected genre and category separately from the TMDB browsing limit', async () => {
+    const calls: URL[] = [];
+    const client = createTmdbClient({
+      apiKey: 'test',
+      fetchImpl: async (input) => {
+        const url = new URL(String(input));
+        if (url.pathname.endsWith('/configuration')) return Response.json({});
+        if (url.pathname.endsWith('/genre/movie/list')) {
+          return Response.json({ genres: [{ id: 18, name: 'Drama' }, { id: 37, name: 'Western' }] });
+        }
+        calls.push(url);
+        const count = url.searchParams.get('with_genres') === '37' ? 10_889
+          : url.searchParams.get('with_genres') === '18' ? 61
+          : url.pathname.endsWith('/top_rated') ? 11_461 : 20_001;
+        const page = Number(url.searchParams.get('page'));
+        return Response.json({ page, total_pages: Math.ceil(count / 20), total_results: count,
+          results: Array.from({ length: Math.max(0, Math.min(20, count - (page - 1) * 20)) },
+            (_, i) => ({ id: (page - 1) * 20 + i + 1 })),
+        });
+      },
+    });
+
+    for (const [params, expectedTotal, expectedMax] of [
+      [{}, 334, 167],
+      [{ sort: 'rating' as const }, 192, 167],
+      [{ genre: 'Western' }, 182, 167],
+      [{ genre: 'Drama' }, 2, 2],
+    ] as const) {
+      const result = await client.browseMovies(params);
+      assert.equal(result.totalPages, expectedTotal);
+      assert.equal(result.maxPage, expectedMax);
+      assert.equal(result.page, 1);
+    }
+
+    const last = await client.browseMovies({ genre: 'Drama', page: 2 });
+    assert.equal(last.movies.length, 1);
+    assert.equal(last.movies[0].tmdbId, 61);
+    const clamped = await client.browseMovies({ genre: 'Drama', page: 20 });
+    assert.equal(clamped.page, 2);
+    assert.deepEqual(clamped.movies, last.movies);
+
+    calls.length = 0;
+    const capped = await client.browseMovies({ genre: 'Western', page: 182 });
+    assert.equal(capped.page, 167);
+    assert.equal(capped.totalPages, 182);
+    assert.ok(calls.every(url => Number(url.searchParams.get('page')) <= 500));
+  });
+
   it('preserves search and genre sort parameters across a short final batch', async () => {
     const calls: URL[] = [];
     const client = createTmdbClient({
