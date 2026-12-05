@@ -6,9 +6,13 @@ import { FilmPoster } from './FilmPoster.tsx';
 import { StarRatingDisplay } from './StarRating.tsx';
 import { CategorySlider } from './CategorySlider.tsx';
 
+function getCardGenres(film: FilmSummary): string[] {
+  const genres = (film.genres ?? []).map((genre) => genre.trim()).filter(Boolean);
+  return [...new Set(genres.length ? genres : [film.genre.trim()].filter(Boolean))];
+}
+
 interface CatalogueViewProps {
   films: FilmSummary[];
-  genres: string[];
   loading: boolean;
   error: string | null;
   errorCode?: string;
@@ -29,7 +33,6 @@ interface CatalogueViewProps {
 
 export function CatalogueView({
   films = [],
-  genres = [],
   loading,
   error,
   errorCode,
@@ -51,7 +54,14 @@ export function CatalogueView({
   const [heroBackdropFailed, setHeroBackdropFailed] = useState(false);
 
   const safeFilms = Array.isArray(films) ? films : [];
-  const safeGenres = Array.isArray(genres) ? genres : [];
+  const cardGenres = useMemo(
+    () => new Map(safeFilms.map((film) => [film.slug, getCardGenres(film)])),
+    [safeFilms],
+  );
+  const browseGenres = useMemo(
+    () => [...new Set([...cardGenres.values()].flat())].sort((a, b) => a.localeCompare(b)),
+    [cardGenres],
+  );
 
   const featuredFilm = useMemo(() => {
     if (page !== 1 || selectedGenre !== 'All' || searchQuery.trim() !== '' || safeFilms.length === 0) {
@@ -222,9 +232,7 @@ export function CatalogueView({
             </div>
           </div>
 
-          {safeGenres.length > 0 && (
-            <CategorySlider genres={safeGenres} selectedGenre={selectedGenre} onGenreChange={onGenreChange} />
-          )}
+          <CategorySlider genres={browseGenres} selectedGenre={selectedGenre} onGenreChange={onGenreChange} />
         </section>
 
         {/* Loading / Error / Empty / Poster Grid */}
@@ -298,12 +306,24 @@ export function CatalogueView({
 
                     <div className="mt-3.5 flex-1 flex flex-col justify-between">
                       <div>
-                        <div className="flex min-w-0 items-center gap-1.5 text-xs text-[#A1A1AA]">
-                          <span className="font-mono tabular-nums">
+                        <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-[#A1A1AA]">
+                          <span className="font-mono tabular-nums shrink-0">
                             {film.releaseYear > 0 ? film.releaseYear : 'TBA'}
                           </span>
                           <span aria-hidden="true">·</span>
-                          <span className="truncate">{film.genre}</span>
+                          {cardGenres.get(film.slug)?.map((genre, index) => (
+                            <span key={genre} className="inline-flex items-center gap-1.5">
+                              {index > 0 && <span aria-hidden="true">/</span>}
+                              <button
+                                type="button"
+                                onClick={() => onGenreChange(genre)}
+                                aria-label={`Browse ${genre} movies`}
+                                className="text-left hover:text-[#E5A00D] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#E5A00D] rounded-sm cursor-pointer"
+                              >
+                                {genre}
+                              </button>
+                            </span>
+                          ))}
                         </div>
 
                         <h3 className="font-display text-lg font-semibold text-[#F4F4F5] mt-1 leading-snug line-clamp-2">

@@ -159,7 +159,6 @@ function CinemaAppShell() {
         ) : (
           <CatalogueView
             films={films}
-            genres={genres}
             loading={loading}
             error={error}
             errorCode={errorCode}
