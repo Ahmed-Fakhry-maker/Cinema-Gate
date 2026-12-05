@@ -11,7 +11,7 @@
   .category-slider-header { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
   .category-slider-label { color: #B9BEC8; font-size: 0.8125rem; font-weight: 500; }
   .category-slider-controls { display: flex; align-items: center; gap: 0.5rem; }
-  .category-motion, .category-arrow {
+  .category-arrow {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -21,9 +21,8 @@
     cursor: pointer;
     transition: color 180ms, background-color 180ms;
   }
-  .category-motion { padding: 0 0.5rem; font-size: 0.75rem; border-radius: 999px; }
   .category-arrow { width: 44px; border-radius: 50%; background: #171C25; }
-  .category-motion:hover, .category-arrow:hover { color: #FFF; background: #252C38; }
+  .category-arrow:hover { color: #FFF; background: #252C38; }
   .category-arrow:disabled { opacity: 0.35; cursor: default; background: #171C25; }
   .category-rail {
     position: relative;
@@ -66,7 +65,6 @@
   .category-slider ::selection { color: #0B0D11; background: #E5A00D; }
   @media (max-width: 479px) {
     .category-slider-label { max-width: 8rem; }
-    .category-motion { padding: 0 0.25rem; }
     .category-rail { gap: 0.625rem; }
     .category-pill { padding-inline: 1rem; }
   }

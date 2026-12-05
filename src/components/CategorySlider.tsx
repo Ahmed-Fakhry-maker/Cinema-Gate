@@ -1,4 +1,4 @@
-import { Check, ChevronLeft, ChevronRight, Pause, Play } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 interface CategorySliderProps {
@@ -8,12 +8,11 @@ interface CategorySliderProps {
 }
 
 // A slow, time-based drift stays consistent across different refresh rates.
-const DRIFT_PIXELS_PER_SECOND = 14;
+const DRIFT_PIXELS_PER_SECOND = 10;
 
 export function CategorySlider({ genres, selectedGenre, onGenreChange }: CategorySliderProps) {
   const railRef = useRef<HTMLDivElement>(null);
   const resumeAt = useRef(0);
-  const [paused, setPaused] = useState(false);
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(false);
@@ -50,7 +49,7 @@ export function CategorySlider({ genres, selectedGenre, onGenreChange }: Categor
 
   useEffect(() => {
     const rail = railRef.current;
-    if (!rail || paused || hovered || focused || reducedMotion || !overflowing) return;
+    if (!rail || hovered || focused || reducedMotion || !overflowing) return;
     let frame = 0;
     let previous = 0;
     let direction = 1;
@@ -73,7 +72,7 @@ export function CategorySlider({ genres, selectedGenre, onGenreChange }: Categor
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [paused, hovered, focused, reducedMotion, overflowing]);
+  }, [hovered, focused, reducedMotion, overflowing]);
 
   const rest = () => { resumeAt.current = performance.now() + 4000; };
   const move = (direction: number) => {
@@ -87,7 +86,8 @@ export function CategorySlider({ genres, selectedGenre, onGenreChange }: Categor
     <div className="category-slider" role="group" aria-label="Movie categories"
       onPointerEnter={(event) => { if (event.pointerType !== 'touch') setHovered(true); }}
       onPointerLeave={() => { setHovered(false); rest(); }}
-      onFocusCapture={() => setFocused(true)}
+      onFocusCapture={(event) => setFocused(event.target.matches(':focus-visible'))}
+      onPointerDownCapture={() => setFocused(false)}
       onBlurCapture={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) { setFocused(false); rest(); }
       }}>
@@ -95,13 +95,6 @@ export function CategorySlider({ genres, selectedGenre, onGenreChange }: Categor
         <span className="category-slider-label">Browse by category</span>
         {overflowing && (
           <div className="category-slider-controls">
-            {!reducedMotion && (
-              <button type="button" className="category-motion" onClick={() => setPaused(!paused)}
-                aria-label={paused ? 'Resume category movement' : 'Pause category movement'} aria-pressed={paused}>
-                {paused ? <Play size={14} aria-hidden="true" /> : <Pause size={14} aria-hidden="true" />}
-                <span>{paused ? 'Resume' : 'Pause'}</span>
-              </button>
-            )}
             <button type="button" className="category-arrow" aria-label="Previous categories" disabled={edges.start} onClick={() => move(-1)}>
               <ChevronLeft size={18} aria-hidden="true" />
             </button>
