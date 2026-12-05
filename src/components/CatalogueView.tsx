@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import type { FilmSummary } from '../types/cinema.ts';
 import { FilmPoster } from './FilmPoster.tsx';
 import { StarRatingDisplay } from './StarRating.tsx';
+import { CategorySlider } from './CategorySlider.tsx';
 
 interface CatalogueViewProps {
   films: FilmSummary[];
@@ -222,25 +223,7 @@ export function CatalogueView({
           </div>
 
           {safeGenres.length > 0 && (
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-              {['All', ...safeGenres].map((genre) => {
-                const active = selectedGenre.toLowerCase() === genre.toLowerCase();
-                return (
-                  <button
-                    key={genre}
-                    type="button"
-                    onClick={() => onGenreChange(genre)}
-                    className={`px-3 py-1.5 text-xs sm:text-sm font-medium rounded-lg transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer ${
-                      active
-                        ? 'bg-[#E5A00D] text-[#0B0D11] font-semibold'
-                        : 'bg-[#131720] text-[#A1A1AA] border border-white/10 hover:text-white hover:border-white/25'
-                    }`}
-                  >
-                    {genre}
-                  </button>
-                );
-              })}
-            </div>
+            <CategorySlider genres={safeGenres} selectedGenre={selectedGenre} onGenreChange={onGenreChange} />
           )}
         </section>
 
