@@ -8,22 +8,7 @@
 
 @layer components {
   .category-slider { min-width: 0; margin-top: 0.5rem; }
-  .category-slider-header { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
   .category-slider-label { color: #B9BEC8; font-size: 0.8125rem; font-weight: 500; }
-  .category-slider-controls { display: flex; align-items: center; gap: 0.5rem; }
-  .category-arrow {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 0.375rem;
-    min-height: 44px;
-    color: #B9BEC8;
-    cursor: pointer;
-    transition: color 180ms, background-color 180ms;
-  }
-  .category-arrow { width: 44px; border-radius: 50%; background: #171C25; }
-  .category-arrow:hover { color: #FFF; background: #252C38; }
-  .category-arrow:disabled { opacity: 0.35; cursor: default; background: #171C25; }
   .category-rail {
     position: relative;
     display: flex;

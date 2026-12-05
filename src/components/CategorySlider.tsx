@@ -1,4 +1,4 @@
-import { Check, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Check } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 interface CategorySliderProps {
@@ -8,7 +8,7 @@ interface CategorySliderProps {
 }
 
 // A slow, time-based drift stays consistent across different refresh rates.
-const DRIFT_PIXELS_PER_SECOND = 10;
+const DRIFT_PIXELS_PER_SECOND = 8;
 
 export function CategorySlider({ genres, selectedGenre, onGenreChange }: CategorySliderProps) {
   const railRef = useRef<HTMLDivElement>(null);
@@ -75,12 +75,6 @@ export function CategorySlider({ genres, selectedGenre, onGenreChange }: Categor
   }, [hovered, focused, reducedMotion, overflowing]);
 
   const rest = () => { resumeAt.current = performance.now() + 4000; };
-  const move = (direction: number) => {
-    const rail = railRef.current;
-    if (!rail) return;
-    rest();
-    rail.scrollBy({ left: direction * rail.clientWidth * 0.65, behavior: reducedMotion ? 'instant' : 'smooth' });
-  };
 
   return (
     <div className="category-slider" role="group" aria-label="Movie categories"
@@ -91,19 +85,7 @@ export function CategorySlider({ genres, selectedGenre, onGenreChange }: Categor
       onBlurCapture={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) { setFocused(false); rest(); }
       }}>
-      <div className="category-slider-header">
-        <span className="category-slider-label">Browse by category</span>
-        {overflowing && (
-          <div className="category-slider-controls">
-            <button type="button" className="category-arrow" aria-label="Previous categories" disabled={edges.start} onClick={() => move(-1)}>
-              <ChevronLeft size={18} aria-hidden="true" />
-            </button>
-            <button type="button" className="category-arrow" aria-label="Next categories" disabled={edges.end} onClick={() => move(1)}>
-              <ChevronRight size={18} aria-hidden="true" />
-            </button>
-          </div>
-        )}
-      </div>
+      <p className="category-slider-label">Browse by category</p>
       <div className="category-rail" ref={railRef} data-start={edges.start} data-end={edges.end}
         onPointerDown={rest} onWheel={rest}>
         {['All', ...genres.filter((genre) => genre !== 'All')].map((genre) => {
