@@ -1,5 +1,6 @@
 import type { ChatFilm, FilmChatResponse } from '../types/cinema.ts';
 import type { TmdbClient } from './tmdb.ts';
+import { CATALOGUE_MIN_VOTES } from '../lib/catalogue.ts';
 
 const CACHE_TTL_MS = 5 * 60 * 1000;
 const ALIASES: Record<string, string[]> = {
@@ -86,7 +87,7 @@ export function createFilmChat(tmdb: TmdbClient) {
       }))));
     }
     return {
-      reply: 'Top picks from Cinema Gate’s catalog, ranked by TMDB rating. Genre picks have at least 200 votes.',
+      reply: `Top picks from Cinema Gate’s catalog, ranked by TMDB rating. Films have at least ${CATALOGUE_MIN_VOTES} votes.`,
       genres,
       groups,
     };

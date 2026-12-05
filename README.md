@@ -53,11 +53,15 @@ Requires Node.js 24 LTS.
    npm start
    ```
 
+## Catalogue
+
+Browse films with at least **500 TMDB votes**. Every genre and sort option uses this same catalogue, keeping all matching pages accessible and page counts specific to the selected genre. Pages contain up to 60 films. Search matches English or original titles within this catalogue, applies the selected genre before pagination, and shares a five-minute server-side snapshot; the first search on a fresh server may take longer while that snapshot loads.
+
 ## Marquee chatbot
 
 Use **Ask Marquee** on any page for the top five films in a category. Marquee’s capital **M** uses Cinema Gate’s logo gold (`#E5A00D`), with the remaining letters in white. Try “top 5 comedies”, “top 5 sci-fi films”, or “top 5 in every category”; the category menu uses the website’s live genres. Each result links to its Cinema Gate film page and includes its TMDB rating and catalog overview.
 
-The public, read-only `GET /api/chat?message=...` endpoint uses the same TMDB client and Top Rated queries as the catalog (genre rankings require at least 200 votes). Results are cached for five minutes, with up to four concurrent category queries. It requires the existing `TMDB_API_KEY` and no separate AI key or sign-in. The guide handles category recommendations; other requests receive category help.
+The public, read-only `GET /api/chat?message=...` endpoint uses the same TMDB client and Top Rated queries as the catalog (films require at least 500 votes). Results are cached for five minutes, with up to four concurrent category queries. It requires the existing `TMDB_API_KEY` and no separate AI key or sign-in. The guide handles category recommendations; other requests receive category help.
 
 ## Deployment
 

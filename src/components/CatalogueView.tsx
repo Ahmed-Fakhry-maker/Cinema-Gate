@@ -5,6 +5,7 @@ import type { FilmSummary } from '../types/cinema.ts';
 import { FilmPoster } from './FilmPoster.tsx';
 import { StarRatingDisplay } from './StarRating.tsx';
 import { CategorySlider } from './CategorySlider.tsx';
+import { CATALOGUE_MIN_VOTES } from '../lib/catalogue.ts';
 
 function getCardGenres(film: FilmSummary): string[] {
   const genres = (film.genres ?? []).map((genre) => genre.trim()).filter(Boolean);
@@ -199,6 +200,9 @@ export function CatalogueView({
                       ? 'Top Rated Movies'
                       : 'Popular Movies'}
               </h2>
+              <p className="mt-2 text-sm text-[#A1A1AA]">
+                Films with at least {CATALOGUE_MIN_VOTES} TMDB votes.
+              </p>
             </div>
 
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
@@ -416,7 +420,7 @@ export function CatalogueView({
                       TMDB allows browsing the first {maxPage} pages of these results.
                     </p>
                   )}
-                  </div>
+                </div>
               )}
             </>
           )}

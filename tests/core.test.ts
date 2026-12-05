@@ -192,7 +192,7 @@ describe('TMDB API Client Conventions', () => {
       if (url.includes('/3/genre/movie/list')) {
         return new Response(JSON.stringify({ genres: [{ id: 18, name: 'Drama' }] }), { status: 200 });
       }
-      if (url.includes('/3/movie/popular')) {
+      if (url.includes('/3/discover/movie')) {
         return new Response(
           JSON.stringify({
             page: 1,
@@ -239,7 +239,8 @@ describe('TMDB API Client Conventions', () => {
         const url = new URL(String(input));
         if (url.pathname.endsWith('/configuration')) return Response.json({});
         if (url.pathname.endsWith('/genre/movie/list')) return Response.json({ genres: [] });
-        assert.equal(url.pathname, '/3/movie/popular');
+        assert.equal(url.pathname, '/3/discover/movie');
+        assert.equal(url.searchParams.get('vote_count.gte'), '500');
         const page = Number(url.searchParams.get('page'));
         requestedPages.push(page);
         return Response.json({
@@ -284,7 +285,7 @@ describe('TMDB API Client Conventions', () => {
     assert.deepEqual(requestedPages, [1, 2, 3, 4]);
   });
 
-  it('reports totals for the selected genre and category separately from the TMDB browsing limit', async () => {
+  it('counts each genre in the same bounded catalogue across every sort option', async () => {
     const calls: URL[] = [];
     const client = createTmdbClient({
       apiKey: 'test',
@@ -295,9 +296,12 @@ describe('TMDB API Client Conventions', () => {
           return Response.json({ genres: [{ id: 18, name: 'Drama' }, { id: 37, name: 'Western' }] });
         }
         calls.push(url);
-        const count = url.searchParams.get('with_genres') === '37' ? 10_889
+        assert.equal(url.pathname, '/3/discover/movie');
+        assert.equal(url.searchParams.get('vote_count.gte'), '500');
+        assert.equal(url.searchParams.get('include_adult'), 'false');
+        const count = url.searchParams.get('with_genres') === '37' ? 189
           : url.searchParams.get('with_genres') === '18' ? 61
-          : url.pathname.endsWith('/top_rated') ? 11_461 : 20_001;
+          : 8274;
         const page = Number(url.searchParams.get('page'));
         return Response.json({ page, total_pages: Math.ceil(count / 20), total_results: count,
           results: Array.from({ length: Math.max(0, Math.min(20, count - (page - 1) * 20)) },
@@ -307,9 +311,11 @@ describe('TMDB API Client Conventions', () => {
     });
 
     for (const [params, expectedTotal, expectedMax] of [
-      [{}, 334, 167],
-      [{ sort: 'rating' as const }, 192, 167],
-      [{ genre: 'Western' }, 182, 167],
+      [{}, 138, 138],
+      [{ sort: 'rating' as const }, 138, 138],
+      [{ sort: 'year' as const }, 138, 138],
+      [{ sort: 'title' as const }, 138, 138],
+      [{ genre: 'Western' }, 4, 4],
       [{ genre: 'Drama' }, 2, 2],
     ] as const) {
       const result = await client.browseMovies(params);
@@ -327,29 +333,57 @@ describe('TMDB API Client Conventions', () => {
 
     calls.length = 0;
     const capped = await client.browseMovies({ genre: 'Western', page: 182 });
-    assert.equal(capped.page, 167);
-    assert.equal(capped.totalPages, 182);
+    assert.equal(capped.page, 4);
+    assert.equal(capped.totalPages, 4);
+    assert.equal(capped.movies.length, 9);
     assert.ok(calls.every(url => Number(url.searchParams.get('page')) <= 500));
   });
 
-  it('preserves search and genre sort parameters across a short final batch', async () => {
+  it('filters search by catalogue membership and genre before counting and paginating', async () => {
     const calls: URL[] = [];
     const client = createTmdbClient({
       apiKey: 'test',
       fetchImpl: async (input) => {
         const url = new URL(String(input));
         if (url.pathname.endsWith('/configuration')) return Response.json({});
-        if (url.pathname.endsWith('/genre/movie/list')) return Response.json({ genres: [{ id: 18, name: 'Drama' }] });
+        if (url.pathname.endsWith('/genre/movie/list')) {
+          return Response.json({ genres: [{ id: 18, name: 'Drama' }, { id: 37, name: 'Western' }] });
+        }
         calls.push(url);
         const page = Number(url.searchParams.get('page'));
-        return Response.json({ page, total_pages: 5, results: [{ id: page, genre_ids: [18] }] });
+        return Response.json({ page, total_pages: 6, total_results: 103,
+          results: Array.from({ length: page === 6 ? 3 : 20 }, (_, i) => {
+            const id = (page - 1) * 20 + i + 1;
+            return { id, title: `Home film ${id}`, original_title: `Maison ${id}`, popularity: 200 - id,
+              genre_ids: [id % 3 === 0 ? 37 : 18], vote_count: id === 101 ? 499 : 500,
+              adult: id === 102, vote_average: id / 20,
+            };
+          }),
+        });
       },
     });
     const search = await client.browseMovies({ q: 'home', page: 2 });
     assert.equal(search.totalPages, 2);
-    assert.deepEqual(search.movies.map(m => m.tmdbId), [4, 5]);
-    assert.ok(calls.every(url => url.pathname === '/3/search/movie' && url.searchParams.get('query') === 'home'));
+    assert.equal(search.movies.length, 41);
+    assert.equal(search.movies.at(-1)?.tmdbId, 103);
+    assert.ok(calls.every(url => url.pathname === '/3/discover/movie' &&
+      url.searchParams.get('vote_count.gte') === '500'));
+    assert.equal(calls.length, 6);
     calls.length = 0;
+    const drama = await client.browseMovies({ q: 'home', genre: '18', page: 2 });
+    assert.equal(drama.totalPages, 2);
+    assert.equal(drama.movies.length, 8);
+    assert.ok(drama.movies.every(movie => movie.genres.includes('Drama')));
+    const western = await client.browseMovies({ q: 'MAISON', genre: 'Western', page: 2, sort: 'rating' });
+    assert.equal(western.totalPages, 1);
+    assert.equal(western.page, 1);
+    assert.equal(western.movies.length, 33);
+    assert.equal(western.movies[0].tmdbId, 99);
+    const empty = await client.browseMovies({ q: 'does not match', genre: 'Drama', page: 10 });
+    assert.equal(empty.totalPages, 1);
+    assert.equal(empty.page, 1);
+    assert.deepEqual(empty.movies, []);
+    assert.equal(calls.length, 0, 'searches and genres should reuse the complete catalogue snapshot');
     await client.browseMovies({ genre: 'Drama', sort: 'rating' });
     assert.deepEqual(calls.map(url => url.searchParams.get('page')), ['1', '2', '3']);
     assert.ok(calls.every(url => url.pathname === '/3/discover/movie' &&
