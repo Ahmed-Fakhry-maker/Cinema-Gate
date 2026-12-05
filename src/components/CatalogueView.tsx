@@ -13,6 +13,7 @@ function getCardGenres(film: FilmSummary): string[] {
 
 interface CatalogueViewProps {
   films: FilmSummary[];
+  genres: string[];
   loading: boolean;
   error: string | null;
   errorCode?: string;
@@ -33,6 +34,7 @@ interface CatalogueViewProps {
 
 export function CatalogueView({
   films = [],
+  genres = [],
   loading,
   error,
   errorCode,
@@ -57,10 +59,6 @@ export function CatalogueView({
   const cardGenres = useMemo(
     () => new Map(safeFilms.map((film) => [film.slug, getCardGenres(film)])),
     [safeFilms],
-  );
-  const browseGenres = useMemo(
-    () => [...new Set([...cardGenres.values()].flat())].sort((a, b) => a.localeCompare(b)),
-    [cardGenres],
   );
 
   const featuredFilm = useMemo(() => {
@@ -232,7 +230,8 @@ export function CatalogueView({
             </div>
           </div>
 
-          <CategorySlider genres={browseGenres} selectedGenre={selectedGenre} onGenreChange={onGenreChange} />
+          {/* Keep every category available when the movie results are filtered. */}
+          <CategorySlider genres={genres} selectedGenre={selectedGenre} onGenreChange={onGenreChange} />
         </section>
 
         {/* Loading / Error / Empty / Poster Grid */}
