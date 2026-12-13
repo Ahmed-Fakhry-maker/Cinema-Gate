@@ -13,16 +13,26 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(url: string, options?: RequestInit): Promise<T> {
+async function send(url: string, options?: RequestInit): Promise<Response> {
   // The SDK returns a cached token and refreshes it shortly before expiry.
   const idToken = await firebaseAuth.currentUser?.getIdToken();
-  const res = await fetch(url, {
+  return fetch(url, {
     ...options,
     headers: {
       'Content-Type': 'application/json',
       ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
       ...(options?.headers ?? {}),
     },
+  });
+}
+
+async function request<T>(url: string, options?: RequestInit): Promise<T> {
+  const res = await send(url, options).catch((err: unknown) => {
+    // Browsers and Firebase describe a lost connection in developer terms.
+    if (err instanceof TypeError || (err as { code?: string } | null)?.code === 'auth/network-request-failed') {
+      throw new Error('We couldn’t reach Cinema Gate. Check your connection and try again.');
+    }
+    throw err;
   });
 
   const data = (await res.json().catch(() => ({}))) as { error?: string; code?: string } & T;
@@ -77,9 +87,11 @@ export const api = {
 
   getWatchlist: () => request<{ watchlist: WatchlistEntry[] }>('/api/watchlist'),
 
-  addToWatchlist: (slug: string) =>
+  /** `addedAt` puts a film back in its old place when undoing a removal. */
+  addToWatchlist: (slug: string, addedAt?: string) =>
     request<{ inWatchlist: boolean }>(`/api/watchlist/${encodeURIComponent(slug)}`, {
       method: 'POST',
+      body: addedAt ? JSON.stringify({ addedAt }) : undefined,
     }),
 
   removeFromWatchlist: (slug: string) =>

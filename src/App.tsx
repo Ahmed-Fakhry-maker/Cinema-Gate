@@ -9,6 +9,7 @@ import { NotFoundView } from './components/NotFoundView.tsx';
 import { Recommendations } from './components/Recommendations.tsx';
 import { WatchlistView } from './components/WatchlistView.tsx';
 import { AuthProvider, useAuth } from './context/AuthContext.tsx';
+import { ToastProvider, useToast } from './context/ToastContext.tsx';
 import { api } from './lib/api.ts';
 import { useNavigation, useScrollRestoration } from './lib/navigation.ts';
 import { cataloguePath, filmPath, parseCatalogueQuery, parseRoute, type CatalogueQuery } from './lib/routes.ts';
@@ -18,6 +19,7 @@ const SEARCH_DELAY_MS = 350;
 
 function CinemaAppShell() {
   const { user, loading: authLoading, openAuthModal } = useAuth();
+  const showToast = useToast();
   const { entry, navigate } = useNavigation();
   const route = parseRoute(entry.pathname);
   const onCatalogue = route.view === 'catalogue';
@@ -127,12 +129,17 @@ function CinemaAppShell() {
 
   const handleToggleWatchlist = useCallback(
     async (film: FilmSummary) => {
+      const reportError = (err: unknown) => {
+        const reason = err instanceof Error ? err.message : 'Please try again.';
+        showToast(`Your watchlist wasn’t updated. ${reason}`, { tone: 'error' });
+      };
       if (!user) {
         openAuthModal('login', () => {
           void api.addToWatchlist(film.slug).then(() => {
+            showToast(`${film.title} is on your watchlist.`);
             setRecommendationRevision((revision) => revision + 1);
             return fetchCatalogue();
-          }).catch((err) => console.error('Failed to update watchlist:', err));
+          }).catch(reportError);
         });
         return;
       }
@@ -150,10 +157,10 @@ function CinemaAppShell() {
         );
         setRecommendationRevision((revision) => revision + 1);
       } catch (err) {
-        console.error('Failed to update watchlist:', err);
+        reportError(err);
       }
     },
-    [user, openAuthModal, fetchCatalogue],
+    [user, openAuthModal, fetchCatalogue, showToast],
   );
 
   let activeNav: ActiveRoute = 'catalogue';
@@ -246,8 +253,10 @@ function CinemaAppShell() {
 
 export default function App() {
   return (
-    <AuthProvider>
-      <CinemaAppShell />
-    </AuthProvider>
+    <ToastProvider>
+      <AuthProvider>
+        <CinemaAppShell />
+      </AuthProvider>
+    </ToastProvider>
   );
 }

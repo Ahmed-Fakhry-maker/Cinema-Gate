@@ -71,6 +71,12 @@ function mapLocalReview(row: LocalReviewRow, isOwner: boolean): ReviewItem {
   };
 }
 
+/** A full ISO timestamp that is not in the future, or undefined. */
+function parsePastDate(value: unknown): string | undefined {
+  if (typeof value !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value)) return undefined;
+  return Date.parse(value) <= Date.now() ? value : undefined;
+}
+
 function parseGenresJson(raw: string | undefined, fallbackGenre: string): string[] {
   if (!raw) return [fallbackGenre];
   try {
@@ -774,7 +780,7 @@ export function createApp(
       const { key } = db
         .prepare('SELECT COALESCE(tmdb_id, id) AS key FROM films WHERE id = ?')
         .get(resolved.dbFilmId) as { key: number };
-      await watchlist.add(uid, String(key));
+      await watchlist.add(uid, String(key), parsePastDate(req.body?.addedAt));
       res.status(201).json({ inWatchlist: true });
     } catch (err) {
       handleApiError(res, err, 'Unable to update watchlist.');

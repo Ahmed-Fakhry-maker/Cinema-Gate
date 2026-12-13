@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import gsap from 'gsap';
 import { useAuth } from '../context/AuthContext.tsx';
+import { AccountMenu } from './AccountMenu.tsx';
 import { AppLink } from './AppLink.tsx';
 
 export type ActiveRoute = 'catalogue' | 'top-rated' | 'watchlist' | 'film' | 'none';
@@ -11,8 +12,7 @@ interface HeaderProps {
 }
 
 export function Header({ activeRoute, onNavigate }: HeaderProps) {
-  const { user, openAuthModal, logout } = useAuth();
-  const firstName = user ? user.name.split(' ')[0] : '';
+  const { user, openAuthModal } = useAuth();
   const logoRef = useRef<HTMLAnchorElement>(null);
 
   // Loop: C and G slide together (rest of the name hidden), then part to reveal it. Deliberately ignores prefers-reduced-motion (requested).
@@ -99,14 +99,7 @@ export function Header({ activeRoute, onNavigate }: HeaderProps) {
         {/* Zone 3: Single primary action */}
         <div className="shrink-0">
           {user ? (
-            <button
-              type="button"
-              onClick={() => void logout()}
-              className="px-4 py-2 text-xs sm:text-sm font-medium text-[#F4F4F5] bg-[#181C26] border border-white/15 rounded-lg hover:bg-[#222736] transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E5A00D]"
-              title={`Signed in as ${user.email}`}
-            >
-              Sign out · {firstName}
-            </button>
+            <AccountMenu user={user} />
           ) : (
             <button
               type="button"

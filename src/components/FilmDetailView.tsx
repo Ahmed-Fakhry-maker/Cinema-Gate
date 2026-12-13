@@ -1,8 +1,10 @@
 import { AlertCircle, ArrowLeft, Bookmark, Check, Star, Trash2 } from 'lucide-react';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useAuth } from '../context/AuthContext.tsx';
+import { useToast } from '../context/ToastContext.tsx';
 import { api } from '../lib/api.ts';
 import type { FilmDetail } from '../types/cinema.ts';
+import { ConfirmDialog } from './ConfirmDialog.tsx';
 import { FilmPoster } from './FilmPoster.tsx';
 import { FilmTrailer } from './FilmTrailer.tsx';
 import { StarRatingDisplay, StarRatingInput } from './StarRating.tsx';
@@ -27,6 +29,9 @@ function formatDate(dateString: string): string {
 
 export function FilmDetailView({ slug, backLabel, onBack, onFilmChanged }: FilmDetailViewProps) {
   const { user, openAuthModal } = useAuth();
+  const showToast = useToast();
+  const latestLoad = useRef(0);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [film, setFilm] = useState<FilmDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -41,24 +46,29 @@ export function FilmDetailView({ slug, backLabel, onBack, onFilmChanged }: FilmD
   const [loadingReviews, setLoadingReviews] = useState(false);
   const [reviewsError, setReviewsError] = useState<string | null>(null);
 
-  const loadFilm = async () => {
-    setLoading(true);
-    setError(null);
-    setBackdropFailed(false);
+  /** `quiet` refreshes in place, keeping the page and its scroll position. */
+  const loadFilm = async ({ quiet = false } = {}) => {
+    const load = ++latestLoad.current;
+    if (!quiet) {
+      setLoading(true);
+      setError(null);
+      setBackdropFailed(false);
+    }
     try {
       const res = await api.getFilmDetail(slug);
+      if (load !== latestLoad.current) return;
       setFilm(res.film);
-      if (res.film.userReview) {
-        setRating(res.film.userReview.rating);
-        setComment(res.film.userReview.comment);
-      } else {
-        setRating(0);
-        setComment('');
-      }
+      setRating(res.film.userReview?.rating ?? 0);
+      setComment(res.film.userReview?.comment ?? '');
+      setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load film details.');
+      if (load !== latestLoad.current) return;
+      const message = err instanceof Error ? err.message : 'Unable to load film details.';
+      if (quiet) showToast(message, { tone: 'error' });
+      else setError(message);
     } finally {
-      setLoading(false);
+      // A quiet refresh can overtake the first load, so it has to finish that one too.
+      if (load === latestLoad.current) setLoading(false);
     }
   };
 
@@ -101,19 +111,18 @@ export function FilmDetailView({ slug, backLabel, onBack, onFilmChanged }: FilmD
     }
     setWatchlistBusy(true);
     try {
-      if (film.inWatchlist) {
-        await api.removeFromWatchlist(film.slug);
-        setFilm({ ...film, inWatchlist: false });
-      } else {
-        await api.addToWatchlist(film.slug);
-        setFilm({ ...film, inWatchlist: true });
+      // Right after signing in, `film` predates the account, and the visitor asked to save it.
+      const remove = user !== null && film.inWatchlist;
+      if (remove) await api.removeFromWatchlist(film.slug);
+      else await api.addToWatchlist(film.slug);
+      if (user) setFilm((current) => current && { ...current, inWatchlist: !remove });
+      else {
+        showToast(`${film.title} is on your watchlist.`);
+        await loadFilm({ quiet: true });
       }
       onFilmChanged();
     } catch (err) {
-      setReviewFeedback({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Unable to update watchlist.',
-      });
+      showToast(`Your watchlist wasn’t updated. ${err instanceof Error ? err.message : 'Please try again.'}`, { tone: 'error' });
     } finally {
       setWatchlistBusy(false);
     }
@@ -139,7 +148,7 @@ export function FilmDetailView({ slug, backLabel, onBack, onFilmChanged }: FilmD
     setReviewFeedback(null);
     try {
       await api.saveReview(film.slug, { rating, comment: comment.trim() });
-      await loadFilm();
+      await loadFilm({ quiet: true });
       onFilmChanged();
       setReviewFeedback({ type: 'success', text: 'Your rating and review have been saved.' });
     } catch (err) {
@@ -158,9 +167,7 @@ export function FilmDetailView({ slug, backLabel, onBack, onFilmChanged }: FilmD
     setReviewFeedback(null);
     try {
       await api.deleteReview(film.slug);
-      setRating(0);
-      setComment('');
-      await loadFilm();
+      await loadFilm({ quiet: true });
       onFilmChanged();
       setReviewFeedback({ type: 'success', text: 'Your review has been removed.' });
     } catch (err) {
@@ -417,7 +424,7 @@ export function FilmDetailView({ slug, backLabel, onBack, onFilmChanged }: FilmD
               </p>
               <button
                 type="button"
-                onClick={() => void loadFilm()}
+                onClick={() => void loadFilm({ quiet: true })}
                 className="mt-5 min-h-[44px] px-5 text-sm font-medium text-white bg-[#181C26] border border-white/15 rounded-lg hover:bg-[#222736] transition-colors cursor-pointer"
               >
                 Try Again
@@ -442,7 +449,7 @@ export function FilmDetailView({ slug, backLabel, onBack, onFilmChanged }: FilmD
                   <button
                     type="button"
                     disabled={deletingReview}
-                    onClick={() => void handleDeleteReview()}
+                    onClick={() => setConfirmingDelete(true)}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#FCA5A5] hover:bg-[#7F1D1D]/30 rounded-md transition-colors cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
@@ -582,6 +589,18 @@ export function FilmDetailView({ slug, backLabel, onBack, onFilmChanged }: FilmD
           )}
         </section>
       </div>
+      {confirmingDelete && (
+        <ConfirmDialog
+          title="Delete your review?"
+          message={`Your rating and review of ${film.title} will be removed for good.`}
+          confirmLabel="Delete Review"
+          onCancel={() => setConfirmingDelete(false)}
+          onConfirm={() => {
+            setConfirmingDelete(false);
+            void handleDeleteReview();
+          }}
+        />
+      )}
     </main>
   );
 }

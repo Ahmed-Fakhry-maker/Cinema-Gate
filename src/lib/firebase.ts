@@ -1,7 +1,7 @@
 // Import the functions you need from the SDKs you need
 import { initializeApp } from 'firebase/app';
 import { getAnalytics } from 'firebase/analytics';
-import { getAuth } from 'firebase/auth';
+import { connectAuthEmulator, getAuth } from 'firebase/auth';
 
 // Your web app's Firebase configuration
 // For Firebase JS SDK v7.20.0 and later, measurementId is optional
@@ -18,6 +18,11 @@ export const firebaseConfig = {
 // Initialize Firebase
 export const app = initializeApp(firebaseConfig);
 export const firebaseAuth = getAuth(app);
+
+// Local testing with throwaway accounts; see README. Production builds leave this out.
+if (import.meta.env.DEV && import.meta.env.VITE_AUTH_EMULATOR_URL) {
+  connectAuthEmulator(firebaseAuth, import.meta.env.VITE_AUTH_EMULATOR_URL, { disableWarnings: true });
+}
 
 let analytics: ReturnType<typeof getAnalytics> | null = null;
 if (typeof window !== 'undefined') {

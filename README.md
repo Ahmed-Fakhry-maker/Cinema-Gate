@@ -47,6 +47,12 @@ Requires Node.js 24 LTS.
    npm test
    ```
 
+   To try signed-in features with throwaway accounts instead of the real Firebase project, start the
+   Firebase Auth emulator (`firebase emulators:start --only auth --project cinema-gate-a0d5f`) and run the
+   development server with `FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099` and
+   `VITE_AUTH_EMULATOR_URL=http://127.0.0.1:9099`. Never set `FIREBASE_AUTH_EMULATOR_HOST` on a deployed
+   server: it accepts unsigned sign-in tokens.
+
 4. **Build and run in production:**
    ```bash
    npm run build

@@ -203,6 +203,32 @@
     .film-chat-header, .film-chat-composer { padding: 0.5rem 0.75rem; }
   }
 
+  /* Messages sit above the chat button on phones and beside it on wider screens. */
+  .toast-region {
+    position: fixed;
+    left: max(1rem, env(safe-area-inset-left));
+    bottom: calc(max(1rem, env(safe-area-inset-bottom)) + 60px);
+    z-index: 45;
+    width: min(26rem, calc(100vw - 2rem));
+    pointer-events: none;
+  }
+  .toast {
+    pointer-events: auto;
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.375rem 0.375rem 0.375rem 1rem;
+    border: 1px solid #ffffff26;
+    border-radius: 0.75rem;
+    background: #1B212C;
+    box-shadow: 0 12px 32px #0009;
+    overflow-wrap: anywhere;
+    animation: toast-in 180ms ease-out;
+  }
+  .toast :focus-visible { outline: 2px solid #E5A00D; outline-offset: -2px; }
+  @keyframes toast-in { from { opacity: 0; transform: translateY(8px); } }
+  @media (min-width: 768px) { .toast-region { bottom: 1rem; } }
+
   /* Sixty films fill complete rows at every catalogue breakpoint. */
   .film-grid {
     display: grid;

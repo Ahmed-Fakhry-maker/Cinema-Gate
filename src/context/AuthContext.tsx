@@ -1,6 +1,7 @@
 import {
   createUserWithEmailAndPassword,
   onAuthStateChanged,
+  sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signOut,
   updateProfile,
@@ -9,8 +10,9 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import { api } from '../lib/api.ts';
 import { firebaseAuth } from '../lib/firebase.ts';
 import type { User } from '../types/cinema.ts';
+import { useToast } from './ToastContext.tsx';
 
-type AuthMode = 'login' | 'signup';
+export type AuthMode = 'login' | 'signup' | 'reset';
 
 interface AuthContextValue {
   user: User | null;
@@ -23,6 +25,8 @@ interface AuthContextValue {
   login: (email: string, password: string) => Promise<void>;
   signup: (name: string, email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
+  /** Emails a link to choose a new password. Never reveals whether the address has an account. */
+  resetPassword: (email: string) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -39,9 +43,13 @@ const FIREBASE_ERRORS: Record<string, string> = {
 };
 
 function friendlyAuthError(err: unknown): Error {
-  const code = (err as { code?: string } | null)?.code;
-  if (code && FIREBASE_ERRORS[code]) return new Error(FIREBASE_ERRORS[code]);
-  return err instanceof Error ? err : new Error('Unable to authenticate.');
+  const code = (err as { code?: unknown } | null)?.code;
+  if (typeof code === 'string') {
+    if (FIREBASE_ERRORS[code]) return new Error(FIREBASE_ERRORS[code]);
+    // Other Firebase messages are written for developers.
+    if (code.startsWith('auth/')) return new Error('Something went wrong. Please try again in a moment.');
+  }
+  return err instanceof Error ? err : new Error('Unable to sign in. Please try again.');
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -49,14 +57,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authMode, setAuthMode] = useState<AuthMode>('login');
-  const [pendingCallback, setPendingCallback] = useState<(() => void) | null>(null);
+  // What to finish once the visitor signs in. Closing the dialog cancels it, even mid-request.
+  const pendingCallback = useRef<(() => void) | null>(null);
+  const showToast = useToast();
 
   // While a login/signup is in flight it syncs the user itself, so the listener must not race it
   // (a signup would otherwise provision the account before the display name is set).
   const authInFlight = useRef(false);
 
   const syncUser = useCallback(async () => {
-    setUser((await api.getMe()).user);
+    const { user: confirmed } = await api.getMe();
+    // Firebase accepted the sign-in but our server did not.
+    if (!confirmed) throw new Error('We couldn’t confirm your sign-in. Please try again.');
+    setUser(confirmed);
   }, []);
 
   useEffect(() => {
@@ -68,10 +81,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return;
       }
       syncUser()
-        .catch(() => setUser(null))
+        .catch(() => {
+          setUser(null);
+          showToast('We couldn’t load your account. Refresh the page to try again.', { tone: 'error' });
+        })
         .finally(() => setLoading(false));
     });
-  }, [syncUser]);
+  }, [syncUser, showToast]);
 
   const finishAuth = useCallback(
     async (authenticate: () => Promise<void>) => {
@@ -87,24 +103,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         authInFlight.current = false;
       }
       setAuthModalOpen(false);
-      if (pendingCallback) {
-        const cb = pendingCallback;
-        setPendingCallback(null);
-        cb();
-      }
+      const finish = pendingCallback.current;
+      pendingCallback.current = null;
+      finish?.();
     },
-    [pendingCallback, syncUser],
+    [syncUser],
   );
 
   const openAuthModal = useCallback((mode: AuthMode = 'login', onSuccess?: () => void) => {
     setAuthMode(mode);
-    setPendingCallback(() => onSuccess ?? null);
+    pendingCallback.current = onSuccess ?? null;
     setAuthModalOpen(true);
   }, []);
 
   const closeAuthModal = useCallback(() => {
     setAuthModalOpen(false);
-    setPendingCallback(null);
+    pendingCallback.current = null;
   }, []);
 
   const login = useCallback(
@@ -116,14 +130,33 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const signup = useCallback(
-    (name: string, email: string, password: string) =>
-      finishAuth(async () => {
-        const cred = await createUserWithEmailAndPassword(firebaseAuth, email, password);
-        await updateProfile(cred.user, { displayName: name.trim() });
-        await cred.user.getIdToken(true); // refresh so the token carries the new name
-      }),
+    async (name: string, email: string, password: string) => {
+      let created = false;
+      try {
+        await finishAuth(async () => {
+          const cred = await createUserWithEmailAndPassword(firebaseAuth, email, password);
+          created = true;
+          await updateProfile(cred.user, { displayName: name.trim() });
+          await cred.user.getIdToken(true); // refresh so the token carries the new name
+        });
+      } catch (err) {
+        if (!created) throw err;
+        // Creating it again would only say the email is taken.
+        setAuthMode('login');
+        throw new Error('Your account was created, but signing in didn’t finish. Please sign in.');
+      }
+    },
     [finishAuth],
   );
+
+  const resetPassword = useCallback(async (email: string) => {
+    try {
+      await sendPasswordResetEmail(firebaseAuth, email.trim());
+    } catch (err) {
+      if ((err as { code?: string } | null)?.code === 'auth/user-not-found') return;
+      throw friendlyAuthError(err);
+    }
+  }, []);
 
   const logout = useCallback(async () => {
     await signOut(firebaseAuth);
@@ -143,6 +176,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         login,
         signup,
         logout,
+        resetPassword,
       }}
     >
       {children}

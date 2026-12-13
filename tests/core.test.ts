@@ -645,6 +645,27 @@ describe('Cinema Gate Core Flows', () => {
     assert.equal(remaining[0].slug, '27205');
   });
 
+  it('puts an undone removal back in its old place, ignoring dates that are invalid or in the future', async () => {
+    const token = MARCUS;
+    const add = (id: number, addedAt?: string) => apiFetch(`/api/watchlist/${id}`, {
+      method: 'POST', token, body: addedAt ? JSON.stringify({ addedAt }) : undefined,
+    });
+    const saved = async () => (await apiFetch('/api/watchlist', { token })).body.watchlist as Array<{ slug: string; addedAt: string }>;
+
+    await add(27205);
+    await add(550, '2024-05-01T10:30:00.000Z');
+    assert.deepEqual((await saved()).map((film) => film.slug), ['27205', '550']);
+    assert.equal((await saved())[1].addedAt, '2024-05-01T10:30:00.000Z');
+
+    for (const bad of ['2999-01-01T00:00:00.000Z', '2024-99-99T00:00:00.000Z', 'yesterday']) {
+      await apiFetch('/api/watchlist/550', { method: 'DELETE', token });
+      assert.equal((await add(550, bad)).status, 201);
+      const addedAt = (await saved()).find((film) => film.slug === '550')!.addedAt;
+      assert.ok(Math.abs(Date.now() - Date.parse(addedAt)) < 60_000, bad);
+    }
+    for (const id of [550, 27205]) await apiFetch(`/api/watchlist/${id}`, { method: 'DELETE', token });
+  });
+
   it('migrates legacy SQLite watchlist rows into the store, skipping users without a Firebase uid', async () => {
     const legacyDb = createDatabase(':memory:');
     const film = legacyDb

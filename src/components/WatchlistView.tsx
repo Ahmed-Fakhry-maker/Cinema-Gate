@@ -1,6 +1,7 @@
 import { ArrowRight, Star, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useAuth } from '../context/AuthContext.tsx';
+import { useToast } from '../context/ToastContext.tsx';
 import { api } from '../lib/api.ts';
 import type { WatchlistEntry } from '../types/cinema.ts';
 import { filmPath } from '../lib/routes.ts';
@@ -19,6 +20,8 @@ export function WatchlistView({ onOpenFilm, onBrowseCatalogue, onWatchlistChange
   const [items, setItems] = useState<WatchlistEntry[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const showToast = useToast();
   const [removingSlug, setRemovingSlug] = useState<string | null>(null);
 
   useEffect(() => {
@@ -45,18 +48,35 @@ export function WatchlistView({ onOpenFilm, onBrowseCatalogue, onWatchlistChange
     return () => {
       active = false;
     };
-  }, [user]);
+  }, [user?.id, attempt]);
 
-  const handleRemove = async (slug: string) => {
-    setRemovingSlug(slug);
+  const handleRemove = async (film: WatchlistEntry) => {
+    setRemovingSlug(film.slug);
     try {
-      await api.removeFromWatchlist(slug);
-      setItems((prev) => prev.filter((item) => item.slug !== slug));
+      await api.removeFromWatchlist(film.slug);
+      setItems((prev) => prev.filter((item) => item.slug !== film.slug));
       onWatchlistChanged();
+      showToast(`Removed ${film.title} from your watchlist.`, {
+        action: { label: 'Undo', onClick: () => void handleUndo(film) },
+      });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to remove film.');
+      showToast(`${film.title} wasn’t removed. ${err instanceof Error ? err.message : 'Please try again.'}`, { tone: 'error' });
     } finally {
       setRemovingSlug(null);
+    }
+  };
+
+  const handleUndo = async (film: WatchlistEntry) => {
+    try {
+      await api.addToWatchlist(film.slug, film.addedAt);
+      setItems((prev) => [...prev.filter((item) => item.slug !== film.slug), film]
+        .sort((a, b) => b.addedAt.localeCompare(a.addedAt)));
+      onWatchlistChanged();
+    } catch (err) {
+      showToast(`${film.title} wasn’t put back. ${err instanceof Error ? err.message : 'Please try again.'}`, {
+        tone: 'error',
+        action: { label: 'Try again', onClick: () => void handleUndo(film) },
+      });
     }
   };
 
@@ -111,8 +131,15 @@ export function WatchlistView({ onOpenFilm, onBrowseCatalogue, onWatchlistChange
           </div>
         </section>
       ) : error ? (
-        <section className="mt-10 p-6 bg-[#131720] border border-[#EF4444]/35 rounded-xl text-[#FCA5A5]">
-          {error}
+        <section role="alert" className="mt-10 p-6 bg-[#131720] border border-[#EF4444]/35 rounded-xl">
+          <p className="text-[#FCA5A5]">{error}</p>
+          <button
+            type="button"
+            onClick={() => setAttempt((current) => current + 1)}
+            className="mt-4 min-h-[44px] px-5 text-sm font-medium text-white bg-[#181C26] border border-white/15 rounded-lg hover:bg-[#222736] transition-colors cursor-pointer"
+          >
+            Try Again
+          </button>
         </section>
       ) : items.length === 0 ? (
         <section className="mt-10 bg-[#131720] border border-white/10 rounded-xl p-8 sm:p-12 max-w-2xl">
@@ -185,7 +212,8 @@ export function WatchlistView({ onOpenFilm, onBrowseCatalogue, onWatchlistChange
                   <button
                     type="button"
                     disabled={removingSlug === film.slug}
-                    onClick={() => void handleRemove(film.slug)}
+                    aria-label={`Remove ${film.title} from watchlist`}
+                    onClick={() => void handleRemove(film)}
                     className="min-h-[34px] px-2 py-1 text-xs font-medium text-[#FCA5A5] hover:bg-[#7F1D1D]/30 rounded-md inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
