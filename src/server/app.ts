@@ -10,6 +10,7 @@ import {
 } from './auth.ts';
 import { upsertFilmFromTmdb } from './db.ts';
 import { createFilmChat } from './film-chat.ts';
+import { limitPerMinute } from './rate-limit.ts';
 import { summarizeRatings, type ReviewStore } from './reviews.ts';
 import { createAutoWatchlistStore, type WatchlistStore } from './watchlist.ts';
 import { createTmdbClient, TmdbApiError, type TmdbClient, type TmdbMovieRecord } from './tmdb.ts';
@@ -75,16 +76,23 @@ function mapStoredFilmRow(row: StoredFilmRow): FilmSummary {
 }
 
 function handleApiError(res: express.Response, err: unknown, fallbackMessage: string): void {
+  if (err instanceof TmdbApiError && err.code === 'TMDB_NOT_FOUND') {
+    res.status(404).json({ error: err.message, code: err.code });
+    return;
+  }
+  // Details such as configuration and credential problems belong in the log, not the response.
+  console.error(fallbackMessage, err);
   if (err instanceof TmdbApiError) {
-    res.status(err.status).json({ error: err.message, code: err.code });
+    // TMDB rejecting our key is a server fault; a 401 would tell visitors to sign in.
+    res.status(err.code === 'TMDB_REQUEST_FAILED' ? 502 : 503)
+      .json({ error: 'Movie data is temporarily unavailable. Please try again shortly.', code: err.code });
     return;
   }
   if (typeof (err as { code?: unknown } | null)?.code === 'number') {
     res.status(503).json({ error: 'Saved film data is temporarily unavailable.', code: 'STORAGE_UNAVAILABLE' });
     return;
   }
-  const message = err instanceof Error ? err.message : fallbackMessage;
-  res.status(500).json({ error: message, code: 'INTERNAL_ERROR' });
+  res.status(500).json({ error: fallbackMessage, code: 'INTERNAL_ERROR' });
 }
 
 export function createApp(
@@ -119,7 +127,6 @@ export function createApp(
           : false,
     }),
   );
-  app.use(express.json({ limit: '32kb' }));
   app.get('/api/health', (_req, res) => {
     try {
       db.prepare('SELECT 1').get();
@@ -128,6 +135,15 @@ export function createApp(
       res.status(503).json({ status: 'unavailable' });
     }
   });
+  // Count requests before parsing bodies, verifying tokens, or calling TMDB and Firestore.
+  app.use('/api', limitPerMinute(300));
+  const limitWrites = limitPerMinute(30);
+  app.use('/api', (req, res, next) => {
+    if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') next();
+    else void limitWrites(req, res, next);
+  });
+  app.use('/api/chat', limitPerMinute(30));
+  app.use(express.json({ limit: '32kb' }));
   app.use(attachAuthUser(reviewStore ? null : db, options?.verifyIdToken ?? createFirebaseVerifier()));
 
   const answerFilmChat = createFilmChat(tmdb);
@@ -706,6 +722,19 @@ export function createApp(
     } catch (err) {
       handleApiError(res, err, 'Unable to update watchlist.');
     }
+  });
+
+  app.use((err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (res.headersSent) {
+      next(err);
+      return;
+    }
+    const status = (err as { status?: unknown } | null)?.status;
+    if (typeof status === 'number' && status >= 400 && status < 500) {
+      res.status(status).json({ error: 'The request could not be read.', code: 'BAD_REQUEST' });
+      return;
+    }
+    handleApiError(res, err, 'Something went wrong. Please try again.');
   });
 
   return app;

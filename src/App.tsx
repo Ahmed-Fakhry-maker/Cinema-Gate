@@ -7,7 +7,7 @@ import { Header, type ActiveRoute } from './components/Header.tsx';
 import { Recommendations } from './components/Recommendations.tsx';
 import { WatchlistView } from './components/WatchlistView.tsx';
 import { AuthProvider, useAuth } from './context/AuthContext.tsx';
-import { ApiError, api } from './lib/api.ts';
+import { api } from './lib/api.ts';
 import type { FilmSummary } from './types/cinema.ts';
 
 function parseRoute(pathname: string): { view: 'catalogue' | 'watchlist' | 'film'; slug?: string } {
@@ -16,7 +16,12 @@ function parseRoute(pathname: string): { view: 'catalogue' | 'watchlist' | 'film
   }
   const filmMatch = pathname.match(/^\/films\/([^/]+)$/);
   if (filmMatch && filmMatch[1]) {
-    return { view: 'film', slug: decodeURIComponent(filmMatch[1]) };
+    try {
+      return { view: 'film', slug: decodeURIComponent(filmMatch[1]) };
+    } catch {
+      // Malformed escape such as /films/%E0%A4: look it up as typed, which shows "Movie Unavailable".
+      return { view: 'film', slug: filmMatch[1] };
+    }
   }
   return { view: 'catalogue' };
 }
@@ -29,7 +34,6 @@ function CinemaAppShell() {
   const [genres, setGenres] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [errorCode, setErrorCode] = useState<string | undefined>(undefined);
 
   const [selectedGenre, setSelectedGenre] = useState('All');
   const [searchQuery, setSearchQuery] = useState('');
@@ -45,7 +49,6 @@ function CinemaAppShell() {
     const requestId = ++catalogueRequest.current;
     setLoading(true);
     setError(null);
-    setErrorCode(undefined);
     try {
       const res = await api.getFilms({
         genre: selectedGenre,
@@ -61,12 +64,7 @@ function CinemaAppShell() {
       setPage(res.page);
     } catch (err) {
       if (requestId !== catalogueRequest.current) return;
-      if (err instanceof ApiError) {
-        setError(err.message);
-        setErrorCode(err.code);
-      } else {
-        setError(err instanceof Error ? err.message : 'Unable to load movies.');
-      }
+      setError(err instanceof Error ? err.message : 'Unable to load movies.');
     } finally {
       if (requestId === catalogueRequest.current) setLoading(false);
     }
@@ -170,7 +168,6 @@ function CinemaAppShell() {
             genres={genres}
             loading={loading}
             error={error}
-            errorCode={errorCode}
             selectedGenre={selectedGenre}
             searchQuery={searchQuery}
             sortBy={sortBy}

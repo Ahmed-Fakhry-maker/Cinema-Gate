@@ -5,6 +5,8 @@ import { createDatabase } from './src/server/db.ts';
 import { createApp } from './src/server/app.ts';
 
 const PORT = Number(process.env.PORT ?? 3000);
+// The dev server exposes source files, so keep it on this computer unless HOST says otherwise.
+const HOST = process.env.HOST || (process.env.NODE_ENV === 'production' ? '0.0.0.0' : '127.0.0.1');
 
 async function startServer() {
   const db = createDatabase();
@@ -29,7 +31,7 @@ async function startServer() {
     app.use(vite.middlewares);
   }
 
-  const server = app.listen(PORT, '0.0.0.0', () => {
+  const server = app.listen(PORT, HOST, () => {
     console.log(`Cinema Gate server listening on http://localhost:${PORT}`);
   });
 

@@ -81,6 +81,8 @@ test('Vercel entry point serves API routes without filesystem storage', async ()
     const config = JSON.parse(readFileSync(new URL('../vercel.json', import.meta.url), 'utf8'));
     assert.deepEqual(config.rewrites[0], { source: '/api/:path*', destination: '/api' });
     assert.equal(config.outputDirectory, 'dist');
+    const pageHeaders = new Map(config.headers[0].headers.map((header: { key: string; value: string }) => [header.key, header.value]));
+    assert.match(String(pageHeaders.get('Content-Security-Policy')), /frame-ancestors 'none'/);
   } finally {
     server.closeAllConnections();
     await new Promise<void>((resolve, reject) => server.close((err) => err ? reject(err) : resolve()));

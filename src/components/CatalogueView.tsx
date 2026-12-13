@@ -17,7 +17,6 @@ interface CatalogueViewProps {
   genres: string[];
   loading: boolean;
   error: string | null;
-  errorCode?: string;
   selectedGenre: string;
   searchQuery: string;
   sortBy: 'popular' | 'rating' | 'year' | 'title';
@@ -39,7 +38,6 @@ export function CatalogueView({
   genres = [],
   loading,
   error,
-  errorCode,
   selectedGenre = 'All',
   searchQuery = '',
   sortBy = 'popular',
@@ -256,16 +254,9 @@ export function CatalogueView({
             <div className="py-12 px-6 sm:px-10 bg-[#131720] border border-white/10 rounded-xl max-w-2xl mx-auto text-center">
               <AlertCircle className="w-9 h-9 text-[#E5A00D] mx-auto mb-3" strokeWidth={1.75} />
               <h3 className="font-display text-2xl font-semibold text-white">
-                {errorCode === 'TMDB_KEY_MISSING'
-                  ? 'TMDB API Key Required'
-                  : 'Unable to Load Movies'}
+                Unable to Load Movies
               </h3>
               <p className="text-sm sm:text-base text-[#A1A1AA] mt-2 leading-relaxed">{error}</p>
-              {errorCode === 'TMDB_KEY_MISSING' && (
-                <p className="text-xs font-mono text-[#71717A] mt-3">
-                  Config location: .env (TMDB_API_KEY) or src/server/tmdb.ts
-                </p>
-              )}
               <button
                 type="button"
                 onClick={onRetry}
