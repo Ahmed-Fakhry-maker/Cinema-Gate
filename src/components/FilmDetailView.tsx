@@ -9,6 +9,7 @@ import { StarRatingDisplay, StarRatingInput } from './StarRating.tsx';
 
 interface FilmDetailViewProps {
   slug: string;
+  backLabel: string;
   onBack: () => void;
   onFilmChanged: () => void;
 }
@@ -24,7 +25,7 @@ function formatDate(dateString: string): string {
   });
 }
 
-export function FilmDetailView({ slug, onBack, onFilmChanged }: FilmDetailViewProps) {
+export function FilmDetailView({ slug, backLabel, onBack, onFilmChanged }: FilmDetailViewProps) {
   const { user, openAuthModal } = useAuth();
   const [film, setFilm] = useState<FilmDetail | null>(null);
   const [loading, setLoading] = useState(true);
@@ -64,6 +65,10 @@ export function FilmDetailView({ slug, onBack, onFilmChanged }: FilmDetailViewPr
   useEffect(() => {
     void loadFilm();
   }, [slug, user?.id]);
+
+  useEffect(() => {
+    if (film) document.title = `${film.title}${film.releaseYear > 0 ? ` (${film.releaseYear})` : ''} – Cinema Gate`;
+  }, [film]);
 
   const handleLoadMoreReviews = async () => {
     if (!film?.reviewsCursor) return;
@@ -195,7 +200,7 @@ export function FilmDetailView({ slug, onBack, onFilmChanged }: FilmDetailViewPr
           className="inline-flex items-center gap-2 text-sm font-medium text-[#A1A1AA] hover:text-white cursor-pointer"
         >
           <ArrowLeft className="w-4 h-4" />
-          <span>Back to Browse</span>
+          <span>{backLabel}</span>
         </button>
         <div className="mt-8 p-8 sm:p-10 bg-[#131720] border border-white/10 rounded-xl max-w-xl">
           <AlertCircle className="w-8 h-8 text-[#E5A00D] mb-3" />
@@ -232,7 +237,7 @@ export function FilmDetailView({ slug, onBack, onFilmChanged }: FilmDetailViewPr
             className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-[#0B0D11]/75 backdrop-blur-sm border border-white/15 text-sm font-medium text-white hover:border-white/40 transition-colors cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4" />
-            <span>Back to Browse</span>
+            <span>{backLabel}</span>
           </button>
         </div>
       </div>

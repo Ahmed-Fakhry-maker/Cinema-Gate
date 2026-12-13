@@ -3,51 +3,47 @@ import { AuthModal } from './components/AuthModal.tsx';
 import { CatalogueView } from './components/CatalogueView.tsx';
 import { FilmDetailView } from './components/FilmDetailView.tsx';
 import { FilmChatbot } from './components/FilmChatbot.tsx';
+import { AppLink } from './components/AppLink.tsx';
 import { Header, type ActiveRoute } from './components/Header.tsx';
+import { NotFoundView } from './components/NotFoundView.tsx';
 import { Recommendations } from './components/Recommendations.tsx';
 import { WatchlistView } from './components/WatchlistView.tsx';
 import { AuthProvider, useAuth } from './context/AuthContext.tsx';
 import { api } from './lib/api.ts';
+import { useNavigation, useScrollRestoration } from './lib/navigation.ts';
+import { cataloguePath, filmPath, parseCatalogueQuery, parseRoute, type CatalogueQuery } from './lib/routes.ts';
 import type { FilmSummary } from './types/cinema.ts';
 
 const SEARCH_DELAY_MS = 350;
 
-function parseRoute(pathname: string): { view: 'catalogue' | 'watchlist' | 'film'; slug?: string } {
-  if (pathname === '/watchlist') {
-    return { view: 'watchlist' };
-  }
-  const filmMatch = pathname.match(/^\/films\/([^/]+)$/);
-  if (filmMatch && filmMatch[1]) {
-    try {
-      return { view: 'film', slug: decodeURIComponent(filmMatch[1]) };
-    } catch {
-      // Malformed escape such as /films/%E0%A4: look it up as typed, which shows "Movie Unavailable".
-      return { view: 'film', slug: filmMatch[1] };
-    }
-  }
-  return { view: 'catalogue' };
-}
-
 function CinemaAppShell() {
   const { user, loading: authLoading, openAuthModal } = useAuth();
-  const [pathname, setPathname] = useState(() => window.location.pathname);
+  const { entry, navigate } = useNavigation();
+  const route = parseRoute(entry.pathname);
+  const onCatalogue = route.view === 'catalogue';
+
+  // Filters live in the address. Other pages keep the last ones, so the list is intact on return.
+  const lastQuery = useRef<CatalogueQuery>(parseCatalogueQuery(''));
+  if (onCatalogue) lastQuery.current = parseCatalogueQuery(entry.search);
+  const query = lastQuery.current;
+  const { genre: selectedGenre, q: appliedQuery, sort: sortBy, page } = query;
 
   const [films, setFilms] = useState<FilmSummary[]>([]);
   const [genres, setGenres] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
+  // The filters that `films` belongs to.
+  const [loadedPath, setLoadedPath] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const [selectedGenre, setSelectedGenre] = useState('All');
-  const [searchQuery, setSearchQuery] = useState('');
-  // The query actually sent to the server, once typing pauses.
-  const [appliedQuery, setAppliedQuery] = useState('');
-  const searchPending = searchQuery.trim() !== appliedQuery;
-  const [sortBy, setSortBy] = useState<'popular' | 'rating' | 'year' | 'title'>('popular');
-  const [page, setPage] = useState(1);
+  // Typed text reaches the address, as `appliedQuery`, once typing pauses. It belongs to the history entry
+  // it was typed on, so Back, Forward, and links show their own search. Spaces alone are not a difference,
+  // which keeps the box untouched while typing "spider man".
+  const [draft, setDraft] = useState({ entry, text: appliedQuery });
+  const searchQuery = draft.entry === entry || draft.text.trim() === appliedQuery ? draft.text : appliedQuery;
+  const searchPending = onCatalogue && searchQuery.trim() !== appliedQuery;
   const [totalPages, setTotalPages] = useState(1);
   const [maxPage, setMaxPage] = useState(1);
   const catalogueRequest = useRef(0);
-  const [topRatedHighlight, setTopRatedHighlight] = useState(false);
   const [recommendationRevision, setRecommendationRevision] = useState(0);
 
   const fetchCatalogue = useCallback(async () => {
@@ -63,10 +59,14 @@ function CinemaAppShell() {
       });
       if (requestId !== catalogueRequest.current) return;
       setFilms(Array.isArray(res.films) ? res.films : []);
+      setLoadedPath(cataloguePath(query));
       setGenres(Array.isArray(res.genres) ? res.genres : []);
       setTotalPages(typeof res.totalPages === 'number' ? res.totalPages : 1);
       setMaxPage(res.maxPage ?? res.totalPages ?? 1);
-      setPage(res.page);
+      // The server moves a page number past the end to the last page.
+      if (res.page !== page && parseRoute(window.location.pathname).view === 'catalogue') {
+        navigate(cataloguePath({ ...query, page: res.page }), { replace: true, scroll: false });
+      }
     } catch (err) {
       if (requestId !== catalogueRequest.current) return;
       setError(err instanceof Error ? err.message : 'Unable to load movies.');
@@ -75,15 +75,23 @@ function CinemaAppShell() {
     }
   }, [selectedGenre, appliedQuery, sortBy, page]);
 
+  const updateQuery = (changes: Partial<CatalogueQuery>, options?: { replace?: boolean; scroll?: boolean }) => {
+    // Include text that is still waiting for the typing pause.
+    navigate(cataloguePath({ ...query, q: searchQuery.trim(), page: 1, ...changes }), { scroll: false, ...options });
+  };
+
   useEffect(() => {
     if (!searchPending) return;
-    const query = searchQuery.trim();
-    const timer = setTimeout(() => {
-      setAppliedQuery(query);
-      setPage(1);
-    }, query ? SEARCH_DELAY_MS : 0);
+    const text = searchQuery.trim();
+    // Back should leave a search in one step, so refining one replaces its address.
+    const timer = setTimeout(
+      () => updateQuery({ q: text }, { replace: appliedQuery !== '' }),
+      text ? SEARCH_DELAY_MS : 0,
+    );
     return () => clearTimeout(timer);
   }, [searchQuery, searchPending]);
+
+  useScrollRestoration(entry, !onCatalogue || (!loading && loadedPath === cataloguePath(query)));
 
   useEffect(() => {
     if (authLoading) return;
@@ -96,31 +104,26 @@ function CinemaAppShell() {
     void fetchCatalogue();
   };
 
-  useEffect(() => {
-    const onPopState = () => {
-      setPathname(window.location.pathname);
-    };
-    window.addEventListener('popstate', onPopState);
-    return () => window.removeEventListener('popstate', onPopState);
-  }, []);
+  const openFilm = (slug: string) => {
+    navigate(filmPath(slug), { from: route.view === 'catalogue' || route.view === 'watchlist' ? route.view : undefined });
+  };
 
-  const navigate = useCallback(
-    (nextPath: string, forcedSort?: 'popular' | 'rating' | 'year' | 'title') => {
-      if (forcedSort) {
-        setSortBy(forcedSort);
-        setPage(1);
-        setTopRatedHighlight(forcedSort === 'rating');
-      } else if (nextPath === '/') {
-        setTopRatedHighlight(false);
-      }
-      if (window.location.pathname !== nextPath) {
-        window.history.pushState(null, '', nextPath);
-        setPathname(nextPath);
-      }
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    },
-    [],
-  );
+  const closeFilm = () => {
+    // Going back restores the list's scroll position. Without a list behind us, open the last one used.
+    if (entry.from) window.history.back();
+    else navigate(cataloguePath(query));
+  };
+
+  const catalogueTitle = appliedQuery ? `“${appliedQuery}”`
+    : selectedGenre !== 'All' ? `${selectedGenre} Movies`
+    : sortBy === 'rating' ? 'Top Rated Movies' : '';
+  const pageTitle = route.view === 'watchlist' ? 'Your Watchlist'
+    : route.view === 'not-found' ? 'Page not found'
+    : route.view === 'catalogue' ? catalogueTitle : '';
+  useEffect(() => {
+    // Film pages set their own title once the film loads.
+    document.title = pageTitle ? `${pageTitle} – Cinema Gate` : 'Cinema Gate';
+  }, [pageTitle, entry.pathname]);
 
   const handleToggleWatchlist = useCallback(
     async (film: FilmSummary) => {
@@ -153,11 +156,11 @@ function CinemaAppShell() {
     [user, openAuthModal, fetchCatalogue],
   );
 
-  const route = parseRoute(pathname);
   let activeNav: ActiveRoute = 'catalogue';
   if (route.view === 'watchlist') activeNav = 'watchlist';
   else if (route.view === 'film') activeNav = 'film';
-  else if (topRatedHighlight) activeNav = 'top-rated';
+  else if (route.view === 'not-found') activeNav = 'none';
+  else if (sortBy === 'rating') activeNav = 'top-rated';
 
   return (
     <div className="min-h-screen flex flex-col bg-[#0B0D11] text-[#F4F4F5]">
@@ -166,17 +169,20 @@ function CinemaAppShell() {
       <div className="flex-1">
         {route.view === 'watchlist' ? (
           <WatchlistView
-            onOpenFilm={(slug) => navigate(`/films/${encodeURIComponent(slug)}`)}
-            onBrowseCatalogue={() => navigate('/', 'popular')}
+            onOpenFilm={openFilm}
+            onBrowseCatalogue={() => navigate('/')}
             onWatchlistChanged={handleFilmChanged}
           />
-        ) : route.view === 'film' && route.slug ? (
+        ) : route.view === 'film' ? (
           <FilmDetailView
             key={route.slug}
             slug={route.slug}
-            onBack={() => navigate('/')}
+            backLabel={entry.from === 'watchlist' ? 'Back to Watchlist' : 'Back to Browse'}
+            onBack={closeFilm}
             onFilmChanged={handleFilmChanged}
           />
+        ) : route.view === 'not-found' ? (
+          <NotFoundView onBrowse={() => navigate('/')} />
         ) : (
           <CatalogueView
             films={films}
@@ -194,26 +200,17 @@ function CinemaAppShell() {
               !searchQuery.trim() ? (
                 <Recommendations
                   key={`${user.id}:${recommendationRevision}`}
-                  onOpenFilm={(slug) => navigate(`/films/${encodeURIComponent(slug)}`)}
+                  onOpenFilm={openFilm}
                 />
               ) : null
             }
-            onGenreChange={(nextGenre) => {
-              setSelectedGenre(nextGenre);
-              setPage(1);
-            }}
-            onSearchChange={setSearchQuery}
-            onSortChange={(nextSort) => {
-              setSortBy(nextSort);
-              setPage(1);
-              setTopRatedHighlight(nextSort === 'rating');
-            }}
-            onPageChange={(nextPage) => {
-              setPage(nextPage);
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
+            onGenreChange={(genre) => updateQuery({ genre })}
+            onSearchChange={(text) => setDraft({ entry, text })}
+            onSortChange={(sort) => updateQuery({ sort })}
+            onPageChange={(nextPage) => updateQuery({ page: nextPage }, { scroll: true })}
+            onResetFilters={() => navigate('/', { scroll: false })}
             onRetry={() => void fetchCatalogue()}
-            onOpenFilm={(slug) => navigate(`/films/${encodeURIComponent(slug)}`)}
+            onOpenFilm={openFilm}
             onToggleWatchlist={handleToggleWatchlist}
           />
         )}
@@ -227,32 +224,22 @@ function CinemaAppShell() {
             <span>Film data and imagery provided by TMDB</span>
           </div>
           <div className="flex items-center gap-6">
-            <a
-              href="/"
-              onClick={(e) => {
-                e.preventDefault();
-                navigate('/', 'popular');
-              }}
-              className="hover:text-white transition-colors"
-            >
+            <AppLink href="/" onNavigate={() => navigate('/')} className="hover:text-white transition-colors">
               Browse
-            </a>
-            <a
+            </AppLink>
+            <AppLink
               href="/watchlist"
-              onClick={(e) => {
-                e.preventDefault();
-                navigate('/watchlist');
-              }}
+              onNavigate={() => navigate('/watchlist')}
               className="hover:text-white transition-colors"
             >
               Watchlist
-            </a>
+            </AppLink>
           </div>
         </div>
       </footer>
 
       <AuthModal />
-      <FilmChatbot genres={genres} onOpenFilm={(slug) => navigate(`/films/${encodeURIComponent(slug)}`)} />
+      <FilmChatbot genres={genres} onOpenFilm={openFilm} />
     </div>
   );
 }

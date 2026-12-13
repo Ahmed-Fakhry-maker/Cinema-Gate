@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { api } from '../lib/api.ts';
 import type { FilmRecommendation } from '../types/cinema.ts';
+import { filmPath } from '../lib/routes.ts';
+import { AppLink } from './AppLink.tsx';
 import { FilmPoster } from './FilmPoster.tsx';
 
 export function Recommendations({ onOpenFilm }: { onOpenFilm: (slug: string) => void }) {
@@ -28,15 +30,15 @@ export function Recommendations({ onOpenFilm }: { onOpenFilm: (slug: string) => 
       <ul className="mt-4 grid grid-flow-col auto-cols-[8rem] sm:auto-cols-[10rem] gap-4 overflow-x-auto px-1 py-1">
         {movies.map((film) => (
           <li key={film.tmdbId}>
-            <button
-              type="button"
-              onClick={() => onOpenFilm(String(film.tmdbId))}
-              className="group block w-full text-left rounded-lg cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E5A00D]"
+            <AppLink
+              href={filmPath(String(film.tmdbId))}
+              onNavigate={() => onOpenFilm(String(film.tmdbId))}
+              className="group block w-full rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E5A00D]"
             >
               <FilmPoster posterUrl={film.posterUrl} title={film.title} releaseYear={film.releaseYear} />
               <span className="mt-2 block font-semibold text-white group-hover:text-[#E5A00D]">{film.title}</span>
               <span className="mt-1 block text-xs text-[#A1A1AA]">{film.reason}</span>
-            </button>
+            </AppLink>
           </li>
         ))}
       </ul>

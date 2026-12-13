@@ -3,6 +3,8 @@ import { useEffect, useState } from 'react';
 import { useAuth } from '../context/AuthContext.tsx';
 import { api } from '../lib/api.ts';
 import type { WatchlistEntry } from '../types/cinema.ts';
+import { filmPath } from '../lib/routes.ts';
+import { AppLink } from './AppLink.tsx';
 import { FilmPoster } from './FilmPoster.tsx';
 import { StarRatingDisplay } from './StarRating.tsx';
 
@@ -133,17 +135,19 @@ export function WatchlistView({ onOpenFilm, onBrowseCatalogue, onWatchlistChange
         <section className="pt-10 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-x-5 sm:gap-x-7 gap-y-10">
           {items.map((film) => (
             <article key={film.id} className="group flex flex-col">
-              <button
-                type="button"
-                onClick={() => onOpenFilm(film.slug)}
-                className="block w-full text-left cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#E5A00D] rounded-xl"
+              <AppLink
+                href={filmPath(film.slug)}
+                onNavigate={() => onOpenFilm(film.slug)}
+                tabIndex={-1}
+                aria-hidden="true"
+                className="block w-full rounded-xl"
               >
                 <FilmPoster
                   posterUrl={film.posterUrl}
                   title={film.title}
                   releaseYear={film.releaseYear}
                 />
-              </button>
+              </AppLink>
 
               <div className="mt-3.5 flex-1 flex flex-col justify-between">
                 <div>
@@ -156,13 +160,13 @@ export function WatchlistView({ onOpenFilm, onBrowseCatalogue, onWatchlistChange
                   </div>
 
                   <h2 className="font-display text-lg font-semibold text-[#F4F4F5] mt-1 leading-snug line-clamp-2">
-                    <button
-                      type="button"
-                      onClick={() => onOpenFilm(film.slug)}
-                      className="text-left hover:text-[#E5A00D] transition-colors cursor-pointer"
+                    <AppLink
+                      href={filmPath(film.slug)}
+                      onNavigate={() => onOpenFilm(film.slug)}
+                      className="hover:text-[#E5A00D] transition-colors focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#E5A00D] rounded-sm"
                     >
                       {film.title}
-                    </button>
+                    </AppLink>
                   </h2>
                 </div>
 

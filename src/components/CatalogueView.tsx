@@ -2,6 +2,8 @@ import { AlertCircle, Bookmark, Check, ChevronLeft, ChevronRight, RefreshCw, Sea
 import { useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { FilmSummary } from '../types/cinema.ts';
+import { filmPath } from '../lib/routes.ts';
+import { AppLink } from './AppLink.tsx';
 import { FilmPoster } from './FilmPoster.tsx';
 import { StarRatingDisplay } from './StarRating.tsx';
 import { CategorySlider } from './CategorySlider.tsx';
@@ -29,6 +31,7 @@ interface CatalogueViewProps {
   onSortChange: (sort: 'popular' | 'rating' | 'year' | 'title') => void;
   onPageChange: (page: number) => void;
   onRetry: () => void;
+  onResetFilters: () => void;
   onOpenFilm: (slug: string) => void;
   onToggleWatchlist: (film: FilmSummary) => Promise<void>;
 }
@@ -50,6 +53,7 @@ export function CatalogueView({
   onSortChange,
   onPageChange,
   onRetry,
+  onResetFilters,
   onOpenFilm,
   onToggleWatchlist,
 }: CatalogueViewProps) {
@@ -134,13 +138,13 @@ export function CatalogueView({
               </p>
 
               <div className="mt-6 flex flex-wrap items-center gap-3">
-                <button
-                  type="button"
-                  onClick={() => onOpenFilm(featuredFilm.slug)}
-                  className="px-5 py-2.5 text-sm font-semibold text-[#0B0D11] bg-[#E5A00D] rounded-lg hover:bg-[#F5B82E] transition-colors duration-150 whitespace-nowrap cursor-pointer"
+                <AppLink
+                  href={filmPath(featuredFilm.slug)}
+                  onNavigate={() => onOpenFilm(featuredFilm.slug)}
+                  className="px-5 py-2.5 text-sm font-semibold text-[#0B0D11] bg-[#E5A00D] rounded-lg hover:bg-[#F5B82E] transition-colors duration-150 whitespace-nowrap"
                 >
                   Explore Film
-                </button>
+                </AppLink>
                 <button
                   type="button"
                   disabled={busySlug === featuredFilm.slug}
@@ -167,17 +171,19 @@ export function CatalogueView({
             </div>
 
             <div className="hidden lg:block lg:col-span-4">
-              <button
-                type="button"
-                onClick={() => onOpenFilm(featuredFilm.slug)}
-                className="group block w-56 ml-auto cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#E5A00D]"
+              <AppLink
+                href={filmPath(featuredFilm.slug)}
+                onNavigate={() => onOpenFilm(featuredFilm.slug)}
+                tabIndex={-1}
+                aria-hidden="true"
+                className="group block w-56 ml-auto"
               >
                 <FilmPoster
                   posterUrl={featuredFilm.posterUrl}
                   title={featuredFilm.title}
                   releaseYear={featuredFilm.releaseYear}
                 />
-              </button>
+              </AppLink>
             </div>
           </div>
         </section>
@@ -274,10 +280,7 @@ export function CatalogueView({
               </p>
               <button
                 type="button"
-                onClick={() => {
-                  onGenreChange('All');
-                  onSearchChange('');
-                }}
+                onClick={onResetFilters}
                 className="mt-5 px-4 py-2 text-sm font-semibold text-[#0B0D11] bg-[#E5A00D] rounded-lg hover:bg-[#F5B82E] transition-colors cursor-pointer"
               >
                 Reset Filters
@@ -288,17 +291,20 @@ export function CatalogueView({
               <div className="film-grid" aria-label="Movies">
                 {gridFilms.map((film) => (
                   <article key={film.tmdbId} className="group min-w-0 flex flex-col">
-                    <button
-                      type="button"
-                      onClick={() => onOpenFilm(film.slug)}
-                      className="block w-full text-left cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#E5A00D] rounded-xl"
+                    {/* The title below is the same link, so keyboards and screen readers get it once. */}
+                    <AppLink
+                      href={filmPath(film.slug)}
+                      onNavigate={() => onOpenFilm(film.slug)}
+                      tabIndex={-1}
+                      aria-hidden="true"
+                      className="block w-full rounded-xl"
                     >
                       <FilmPoster
                         posterUrl={film.posterUrl}
                         title={film.title}
                         releaseYear={film.releaseYear}
                       />
-                    </button>
+                    </AppLink>
 
                     <div className="mt-3.5 flex-1 flex flex-col justify-between">
                       <div>
@@ -323,13 +329,13 @@ export function CatalogueView({
                         </div>
 
                         <h3 className="font-display text-lg font-semibold text-[#F4F4F5] mt-1 leading-snug line-clamp-2">
-                          <button
-                            type="button"
-                            onClick={() => onOpenFilm(film.slug)}
-                            className="text-left hover:text-[#E5A00D] transition-colors cursor-pointer"
+                          <AppLink
+                            href={filmPath(film.slug)}
+                            onNavigate={() => onOpenFilm(film.slug)}
+                            className="hover:text-[#E5A00D] transition-colors focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#E5A00D] rounded-sm"
                           >
                             {film.title}
-                          </button>
+                          </AppLink>
                         </h3>
                       </div>
 

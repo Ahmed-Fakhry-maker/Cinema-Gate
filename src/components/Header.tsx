@@ -1,12 +1,13 @@
 import { useEffect, useRef } from 'react';
 import gsap from 'gsap';
 import { useAuth } from '../context/AuthContext.tsx';
+import { AppLink } from './AppLink.tsx';
 
-export type ActiveRoute = 'catalogue' | 'top-rated' | 'watchlist' | 'film';
+export type ActiveRoute = 'catalogue' | 'top-rated' | 'watchlist' | 'film' | 'none';
 
 interface HeaderProps {
   activeRoute: ActiveRoute;
-  onNavigate: (path: string, sortMode?: 'popular' | 'rating' | 'year' | 'title') => void;
+  onNavigate: (path: string) => void;
 }
 
 export function Header({ activeRoute, onNavigate }: HeaderProps) {
@@ -43,13 +44,10 @@ export function Header({ activeRoute, onNavigate }: HeaderProps) {
     <header className="sticky top-0 z-30 bg-[#0B0D11]/88 backdrop-blur-md border-b border-white/10">
       <div className="max-w-7xl mx-auto px-4 sm:px-8 h-16 flex items-center justify-between gap-4 sm:gap-8">
         {/* Zone 1: Single text element wordmark */}
-        <a
+        <AppLink
           ref={logoRef}
           href="/"
-          onClick={(e) => {
-            e.preventDefault();
-            onNavigate('/', 'popular');
-          }}
+          onNavigate={() => onNavigate('/')}
           aria-label="Cinema Gate"
           className="font-display text-xl sm:text-2xl font-bold tracking-tight text-white whitespace-pre shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#E5A00D]"
         >
@@ -59,16 +57,13 @@ export function Header({ activeRoute, onNavigate }: HeaderProps) {
             <span className="logo-g inline-block text-[#E5A00D]">G</span>
             <span className="logo-rest inline-block">ate</span>
           </span>
-        </a>
+        </AppLink>
 
         {/* Zone 2: Concise single-line text navigation links */}
         <nav className="flex items-center gap-5 sm:gap-8 text-sm font-medium text-[#A1A1AA]" aria-label="Primary navigation">
-          <a
+          <AppLink
             href="/"
-            onClick={(e) => {
-              e.preventDefault();
-              onNavigate('/', 'popular');
-            }}
+            onNavigate={() => onNavigate('/')}
             className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors duration-150 ${
               activeRoute === 'catalogue' || activeRoute === 'film'
                 ? 'text-white border-[#E5A00D]'
@@ -76,13 +71,10 @@ export function Header({ activeRoute, onNavigate }: HeaderProps) {
             }`}
           >
             Browse
-          </a>
-          <a
+          </AppLink>
+          <AppLink
             href="/?sort=rating"
-            onClick={(e) => {
-              e.preventDefault();
-              onNavigate('/', 'rating');
-            }}
+            onNavigate={() => onNavigate('/?sort=rating')}
             className={`hidden sm:inline-block whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors duration-150 ${
               activeRoute === 'top-rated'
                 ? 'text-white border-[#E5A00D]'
@@ -90,13 +82,10 @@ export function Header({ activeRoute, onNavigate }: HeaderProps) {
             }`}
           >
             Top Rated
-          </a>
-          <a
+          </AppLink>
+          <AppLink
             href="/watchlist"
-            onClick={(e) => {
-              e.preventDefault();
-              onNavigate('/watchlist');
-            }}
+            onNavigate={() => onNavigate('/watchlist')}
             className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors duration-150 ${
               activeRoute === 'watchlist'
                 ? 'text-white border-[#E5A00D]'
@@ -104,7 +93,7 @@ export function Header({ activeRoute, onNavigate }: HeaderProps) {
             }`}
           >
             Watchlist
-          </a>
+          </AppLink>
         </nav>
 
         {/* Zone 3: Single primary action */}
