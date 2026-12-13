@@ -17,6 +17,7 @@ const RECOMMENDATION_CACHE_LIMIT = 512;
 const CATALOGUE_PAGE_BATCH = 3;
 const CATALOGUE_FILM_LIMIT = 60;
 const TMDB_PAGE_LIMIT = 500;
+const TMDB_TIMEOUT_MS = 10_000;
 // TMDB returns search results best match first, so later pages are rarely useful.
 const SEARCH_PAGE_LIMIT = 10;
 const SEARCH_TTL_MS = 1000 * 60 * 5;
@@ -200,7 +201,7 @@ export function createTmdbClient(options?: {
   async function tmdbFetch<T>(
     endpointPath: string,
     queryParams?: Record<string, string | number | undefined>,
-    signal?: AbortSignal,
+    signal = AbortSignal.timeout(TMDB_TIMEOUT_MS),
   ): Promise<T> {
     const apiKey = getActiveApiKey();
     const cleanPath = endpointPath.startsWith('/') ? endpointPath : `/${endpointPath}`;
@@ -260,7 +261,11 @@ export function createTmdbClient(options?: {
       throw new TmdbApiError('TMDB_REQUEST_FAILED', 502, `TMDB API error: ${tmdbMessage}`);
     }
 
-    return (await response.json()) as T;
+    try {
+      return (await response.json()) as T;
+    } catch {
+      throw new TmdbApiError('TMDB_REQUEST_FAILED', 502, 'TMDB sent an incomplete or invalid response.');
+    }
   }
 
   async function getImageConfig(): Promise<{
@@ -473,7 +478,7 @@ export function createTmdbClient(options?: {
   }
 
   async function fetchSearchResults(query: string, year?: string): Promise<TmdbRawMovieListItem[]> {
-    const signal = AbortSignal.timeout(10_000);
+    const signal = AbortSignal.timeout(TMDB_TIMEOUT_MS);
     const fetchPage = (page: number) => tmdbFetch<TmdbMovieListResponse>('/search/movie', {
       language: 'en-US', query, page, include_adult: 'false', primary_release_year: year,
     }, signal);

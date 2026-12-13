@@ -129,50 +129,13 @@ export function createSqliteWatchlistStore(db: DatabaseSync): WatchlistStore {
 }
 
 /**
- * Automatically chooses the best store: uses Firestore if credentials or an emulator are available,
- * otherwise falls back cleanly to the local SQLite database.
+ * Uses Firestore when credentials or an emulator are configured, otherwise the local SQLite database.
+ * Firestore errors are reported, never redirected to SQLite: that would split a user's list in two.
  */
 export function createAutoWatchlistStore(db: DatabaseSync): WatchlistStore {
-  const sqlite = createSqliteWatchlistStore(db);
-  if (!process.env.GOOGLE_APPLICATION_CREDENTIALS && !process.env.FIRESTORE_EMULATOR_HOST) {
-    return sqlite;
-  }
-
-  const firestore = createFirestoreWatchlistStore();
-  let firestoreDisabled = false;
-
-  return {
-    async list(uid) {
-      if (firestoreDisabled) return sqlite.list(uid);
-      try {
-        return await firestore.list(uid);
-      } catch (err) {
-        console.warn('Firestore watchlist lookup failed, falling back to SQLite:', err);
-        firestoreDisabled = true;
-        return sqlite.list(uid);
-      }
-    },
-    async add(uid, filmKey, addedAt) {
-      if (firestoreDisabled) return sqlite.add(uid, filmKey, addedAt);
-      try {
-        await firestore.add(uid, filmKey, addedAt);
-      } catch (err) {
-        console.warn('Firestore watchlist add failed, falling back to SQLite:', err);
-        firestoreDisabled = true;
-        await sqlite.add(uid, filmKey, addedAt);
-      }
-    },
-    async remove(uid, filmKey) {
-      if (firestoreDisabled) return sqlite.remove(uid, filmKey);
-      try {
-        await firestore.remove(uid, filmKey);
-      } catch (err) {
-        console.warn('Firestore watchlist remove failed, falling back to SQLite:', err);
-        firestoreDisabled = true;
-        await sqlite.remove(uid, filmKey);
-      }
-    },
-  };
+  return process.env.GOOGLE_APPLICATION_CREDENTIALS || process.env.FIRESTORE_EMULATOR_HOST
+    ? createFirestoreWatchlistStore()
+    : createSqliteWatchlistStore(db);
 }
 
 /**

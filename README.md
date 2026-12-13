@@ -57,6 +57,12 @@ Requires Node.js 24 LTS.
 
 Browse films with at least **500 TMDB votes**. Every genre and sort option uses this same catalogue, keeping all matching pages accessible and page counts specific to the selected genre. Pages contain up to 60 films. Search uses TMDB's title search, so accents, hyphens, alternative titles, and a trailing year (“godfather 1972”) all work. Results are limited to the same 500-vote catalogue and come from TMDB's first 200 matches, best match first, so very common words do not list every film containing them. The selected genre is applied before pagination, and results are cached for five minutes.
 
+## When storage is unavailable
+
+Films load without Firestore. Member ratings are cached for five minutes per server instance, so a new rating can take that long to reach the catalogue elsewhere. If Firestore fails or takes over four seconds, ratings show their last known value (or none), film pages say that reviews are temporarily unavailable, and the next attempt waits 15 seconds. Watchlists and saving need storage, so they return `503 STORAGE_UNAVAILABLE`. When Firestore credentials are configured, watchlists are never redirected to SQLite.
+
+Film pages include the newest 20 reviews; `GET /api/films/:id/reviews?cursor=...` returns older ones.
+
 ## Marquee chatbot
 
 Use **Ask Marquee** on any page for the top five films in a category. Marquee’s capital **M** uses Cinema Gate’s logo gold (`#E5A00D`), with the remaining letters in white. Try “top 5 comedies”, “top 5 sci-fi films”, or “top 5 in every category”; the category menu uses the website’s live genres. Each result links to its Cinema Gate film page and includes its TMDB rating and catalog overview.

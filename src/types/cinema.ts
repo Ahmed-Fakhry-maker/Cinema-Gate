@@ -54,9 +54,17 @@ export interface CastMember {
 export interface FilmDetail extends FilmSummary {
   cast: CastMember[];
   trailerKey: string | null;
+  /** Newest reviews first; `reviewsCursor` fetches the next page, or is null when there are no more. */
   reviews: ReviewItem[];
+  reviewsCursor: string | null;
+  ratingCounts: RatingCounts;
   userReview: ReviewItem | null;
+  /** Review storage did not respond, so the review fields above are empty rather than known. */
+  reviewsUnavailable: boolean;
 }
+
+/** Number of reviews for each star rating. */
+export type RatingCounts = Record<1 | 2 | 3 | 4 | 5, number>;
 
 export interface FilmRecommendation {
   tmdbId: number;

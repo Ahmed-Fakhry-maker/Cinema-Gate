@@ -1,5 +1,5 @@
 import { AlertCircle, ArrowLeft, Bookmark, Check, Star, Trash2 } from 'lucide-react';
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { useAuth } from '../context/AuthContext.tsx';
 import { api } from '../lib/api.ts';
 import type { FilmDetail } from '../types/cinema.ts';
@@ -37,6 +37,8 @@ export function FilmDetailView({ slug, onBack, onFilmChanged }: FilmDetailViewPr
   const [deletingReview, setDeletingReview] = useState(false);
   const [reviewFeedback, setReviewFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [watchlistBusy, setWatchlistBusy] = useState(false);
+  const [loadingReviews, setLoadingReviews] = useState(false);
+  const [reviewsError, setReviewsError] = useState<string | null>(null);
 
   const loadFilm = async () => {
     setLoading(true);
@@ -63,14 +65,28 @@ export function FilmDetailView({ slug, onBack, onFilmChanged }: FilmDetailViewPr
     void loadFilm();
   }, [slug, user?.id]);
 
-  const distribution = useMemo(() => {
-    const counts: Record<number, number> = { 5: 0, 4: 0, 3: 0, 2: 0, 1: 0 };
-    if (!film) return counts;
-    for (const r of film.reviews) {
-      counts[r.rating] = (counts[r.rating] ?? 0) + 1;
+  const handleLoadMoreReviews = async () => {
+    if (!film?.reviewsCursor) return;
+    setLoadingReviews(true);
+    setReviewsError(null);
+    try {
+      const { reviews, nextCursor } = await api.getReviews(film.slug, film.reviewsCursor);
+      setFilm((current) => {
+        if (!current) return current;
+        // An edited review moves to the top, so it can appear in two pages.
+        const shown = new Set(current.reviews.map((review) => review.id));
+        return {
+          ...current,
+          reviews: [...current.reviews, ...reviews.filter((review) => !shown.has(review.id))],
+          reviewsCursor: nextCursor,
+        };
+      });
+    } catch (err) {
+      setReviewsError(err instanceof Error ? err.message : 'Unable to load more reviews.');
+    } finally {
+      setLoadingReviews(false);
     }
-    return counts;
-  }, [film]);
+  };
 
   const handleToggleWatchlist = async (signedIn = Boolean(user)) => {
     if (!film) return;
@@ -288,7 +304,9 @@ export function FilmDetailView({ slug, onBack, onFilmChanged }: FilmDetailViewPr
                 </div>
               )}
 
-              <StarRatingDisplay rating={film.averageRating} reviewCount={film.reviewCount} size="md" />
+              {!film.reviewsUnavailable && (
+                <StarRatingDisplay rating={film.averageRating} reviewCount={film.reviewCount} size="md" />
+              )}
             </div>
 
             {/* Metadata Grid */}
@@ -357,13 +375,16 @@ export function FilmDetailView({ slug, onBack, onFilmChanged }: FilmDetailViewPr
                 <span className="text-sm text-[#71717A] font-mono tabular-nums">/ 5.0</span>
               </div>
               <p className="text-sm text-[#A1A1AA] mt-1 tabular-nums">
-                Based on {film.reviewCount} {film.reviewCount === 1 ? 'member review' : 'member reviews'}
+                {film.reviewsUnavailable
+                  ? 'Member ratings are temporarily unavailable.'
+                  : `Based on ${film.reviewCount} ${film.reviewCount === 1 ? 'member review' : 'member reviews'}`}
               </p>
             </div>
 
+            {!film.reviewsUnavailable && (
             <div className="space-y-2.5 pt-4 border-t border-white/10">
-              {[5, 4, 3, 2, 1].map((star) => {
-                const count = distribution[star] ?? 0;
+              {([5, 4, 3, 2, 1] as const).map((star) => {
+                const count = film.ratingCounts[star];
                 const pct = film.reviewCount > 0 ? Math.round((count / film.reviewCount) * 100) : 0;
                 return (
                   <div key={star} className="flex items-center gap-3 text-xs">
@@ -379,9 +400,25 @@ export function FilmDetailView({ slug, onBack, onFilmChanged }: FilmDetailViewPr
                 );
               })}
             </div>
+            )}
           </div>
 
           {/* Review Composer & Individual Reviews */}
+          {film.reviewsUnavailable ? (
+            <div role="status" className="lg:col-span-8 self-start bg-[#131720] border border-white/10 rounded-xl p-6 sm:p-7">
+              <h2 className="font-display text-2xl font-semibold text-white">Reviews are temporarily unavailable</h2>
+              <p className="mt-2 text-sm text-[#A1A1AA] leading-relaxed">
+                Existing reviews are safe. Try again in a few minutes to read or write one.
+              </p>
+              <button
+                type="button"
+                onClick={() => void loadFilm()}
+                className="mt-5 min-h-[44px] px-5 text-sm font-medium text-white bg-[#181C26] border border-white/15 rounded-lg hover:bg-[#222736] transition-colors cursor-pointer"
+              >
+                Try Again
+              </button>
+            </div>
+          ) : (
           <div className="lg:col-span-8 space-y-10">
             <div className="bg-[#131720] border border-white/10 rounded-xl p-6 sm:p-7">
               <div className="flex items-center justify-between gap-4 pb-4 border-b border-white/10">
@@ -523,8 +560,21 @@ export function FilmDetailView({ slug, onBack, onFilmChanged }: FilmDetailViewPr
                   ))}
                 </div>
               )}
+
+              {reviewsError && <p role="alert" className="mt-4 text-sm text-[#FCA5A5]">{reviewsError}</p>}
+              {film.reviewsCursor && (
+                <button
+                  type="button"
+                  disabled={loadingReviews}
+                  onClick={() => void handleLoadMoreReviews()}
+                  className="mt-4 min-h-[44px] px-5 text-sm font-medium text-white bg-[#181C26] border border-white/15 rounded-lg hover:bg-[#222736] disabled:opacity-60 transition-colors cursor-pointer"
+                >
+                  {loadingReviews ? 'Loading...' : 'Show More Reviews'}
+                </button>
+              )}
             </div>
           </div>
+          )}
         </section>
       </div>
     </main>

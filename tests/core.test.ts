@@ -146,6 +146,23 @@ it('shares reviews, saves, and recommendations across fresh server instances', {
     const { films } = await (await request(0, '/api/films')).json();
     assert.equal(films[0].averageRating, 3);
 
+    for (let index = 0; index < 24; index++) {
+      const token = `uid-reader-${index}|reader${index}@cinemagate.example|Reader ${index}`;
+      assert.equal((await request(2, '/api/films/27205/review', token, 'PUT', { rating: (index % 5) + 1, comment: `review ${index}` })).status, 200);
+    }
+    const firstReader = 'uid-reader-0|reader0@cinemagate.example|Reader 0';
+    const popular = (await (await request(0, '/api/films/27205', firstReader)).json()).film;
+    assert.equal(popular.reviewsUnavailable, false);
+    assert.equal(popular.reviewCount, 24);
+    assert.equal(popular.averageRating, 2.9);
+    assert.deepEqual(popular.ratingCounts, { 1: 5, 2: 5, 3: 5, 4: 5, 5: 4 });
+    assert.equal(popular.reviews.length, 20);
+    assert.equal(popular.userReview.comment, 'review 0');
+    const older = await (await request(1, `/api/films/27205/reviews?${new URLSearchParams({ cursor: popular.reviewsCursor })}`, firstReader)).json();
+    assert.deepEqual(older.reviews.map((review: { comment: string }) => review.comment), ['review 3', 'review 2', 'review 1', 'review 0']);
+    assert.equal(older.reviews[3].isOwner, true);
+    assert.equal(older.nextCursor, null);
+
     // The watchlist DELETE must also work on a cold instance with no film cache.
     assert.equal((await request(2, '/api/watchlist/27205', ELENA, 'DELETE')).status, 200);
     assert.equal((await request(2, reviewUrl, ELENA, 'DELETE')).status, 200);

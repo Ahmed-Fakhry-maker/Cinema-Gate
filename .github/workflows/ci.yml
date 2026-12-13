@@ -16,4 +16,10 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm test
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Test storage against the Firestore emulator
+        run: npx --yes firebase-tools@15.39.0 emulators:exec --only firestore --project demo-cinema-gate "npx tsx --test tests/core.test.ts"
       - run: npm run build

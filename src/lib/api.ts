@@ -53,6 +53,11 @@ export const api = {
 
   getFilmDetail: (slug: string) => request<{ film: FilmDetail }>(`/api/films/${encodeURIComponent(slug)}`),
 
+  getReviews: (slug: string, cursor: string) =>
+    request<{ reviews: ReviewItem[]; nextCursor: string | null }>(
+      `/api/films/${encodeURIComponent(slug)}/reviews?${new URLSearchParams({ cursor })}`,
+    ),
+
   saveReview: (slug: string, payload: { rating: number; comment: string }) =>
     request<{ averageRating: number | null; reviewCount: number; review: ReviewItem }>(
       `/api/films/${encodeURIComponent(slug)}/review`,

@@ -1,15 +1,26 @@
 import { createHash } from 'node:crypto';
-import type { Firestore } from 'firebase-admin/firestore';
-import type { ReviewItem } from '../types/cinema.ts';
+import { FieldPath, type Firestore } from 'firebase-admin/firestore';
+import type { RatingCounts, ReviewItem } from '../types/cinema.ts';
 
-type RatingSummary = { averageRating: number | null; reviewCount: number };
+export const REVIEW_PAGE_SIZE = 20;
+
+export type RatingSummary = { averageRating: number | null; reviewCount: number };
 type RatingTotals = { sum: number; count: number };
 type FilmRating = { tmdbId: number; title: string; rating: number };
 type ReviewInput = FilmRating & { comment: string; authorName: string };
 type StoredReview = ReviewInput & { createdAt: string; updatedAt: string };
 
+/** `nextCursor` is null on the last page. */
+export type ReviewPage = { reviews: ReviewItem[]; nextCursor: string | null };
+export type FilmReviews = RatingSummary & ReviewPage & {
+  ratingCounts: RatingCounts;
+  userReview: ReviewItem | null;
+};
+
 export interface ReviewStore {
-  listForFilm(tmdbId: number, uid?: string): Promise<ReviewItem[]>;
+  /** Totals, the newest page of reviews, and the signed-in user's own review. */
+  getFilmReviews(tmdbId: number, uid?: string): Promise<FilmReviews>;
+  listPage(tmdbId: number, cursor: ReviewCursor, uid?: string): Promise<ReviewPage>;
   listRatedFilms(uid: string): Promise<FilmRating[]>;
   getSummaries(tmdbIds: number[]): Promise<Map<number, RatingSummary>>;
   save(uid: string, input: ReviewInput): Promise<RatingSummary & { review: ReviewItem }>;
@@ -18,6 +29,24 @@ export interface ReviewStore {
 
 export function summarizeRatings(sum: number, count: number): RatingSummary {
   return { averageRating: count ? Number((sum / count).toFixed(1)) : null, reviewCount: count };
+}
+
+/** Position after a review in newest-first order. The id separates reviews saved at the same moment. */
+export type ReviewCursor = { updatedAt: string; id: string };
+
+export function encodeCursor({ updatedAt, id }: ReviewCursor): string {
+  return `${updatedAt}|${id}`;
+}
+
+export function parseCursor(value: unknown): ReviewCursor | null {
+  const match = typeof value === 'string' ? value.match(/^(\d{4}-[\d:.TZ -]{6,24})\|([a-f0-9]{1,64})$/) : null;
+  return match ? { updatedAt: match[1], id: match[2] } : null;
+}
+
+export function countRatings(ratings: number[]): RatingCounts {
+  const counts: RatingCounts = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+  for (const rating of ratings) counts[rating as keyof RatingCounts]++;
+  return counts;
 }
 
 function authorKey(uid: string): string {
@@ -41,12 +70,54 @@ export function createFirestoreReviewStore(db: Firestore): ReviewStore {
   const filmRef = (id: number) => db.collection('filmReviews').doc(String(id));
   const ratedFilms = (uid: string) => db.collection('users').doc(uid).collection('ratedFilms');
 
+  async function readPage(tmdbId: number, uid?: string, cursor?: ReviewCursor): Promise<ReviewPage> {
+    const owner = uid ? authorKey(uid) : undefined;
+    let query = filmRef(tmdbId).collection('reviews')
+      .orderBy('updatedAt', 'desc')
+      .orderBy(FieldPath.documentId(), 'desc');
+    if (cursor) query = query.startAfter(cursor.updatedAt, cursor.id);
+    // One extra row shows whether another page exists.
+    const { docs } = await query.limit(REVIEW_PAGE_SIZE + 1).get();
+    const page = docs.slice(0, REVIEW_PAGE_SIZE);
+    const last = page.at(-1);
+    return {
+      reviews: page.map((doc) => toReview(doc.id, doc.data() as StoredReview, doc.id === owner)),
+      nextCursor: docs.length > page.length && last
+        ? encodeCursor({ updatedAt: String(last.get('updatedAt')), id: last.id })
+        : null,
+    };
+  }
+
   return {
-    async listForFilm(tmdbId, uid) {
-      const owner = uid ? authorKey(uid) : undefined;
-      const snap = await filmRef(tmdbId).collection('reviews').orderBy('updatedAt', 'desc').get();
-      return snap.docs.map((doc) => toReview(doc.id, doc.data() as StoredReview, doc.id === owner));
+    async getFilmReviews(tmdbId, uid) {
+      const first = await readPage(tmdbId, uid);
+      const mine = first.reviews.find((review) => review.isOwner) ?? null;
+      if (!first.nextCursor) {
+        const ratings = first.reviews.map((review) => review.rating);
+        return {
+          ...first,
+          ...summarizeRatings(ratings.reduce((sum, rating) => sum + rating, 0), ratings.length),
+          ratingCounts: countRatings(ratings),
+          userReview: mine,
+        };
+      }
+
+      // Count on the server rather than reading every review of a popular film.
+      const reviews = filmRef(tmdbId).collection('reviews');
+      const [counts, own] = await Promise.all([
+        Promise.all([1, 2, 3, 4, 5].map(async (rating) =>
+          (await reviews.where('rating', '==', rating).count().get()).data().count)),
+        uid && !mine ? reviews.doc(authorKey(uid)).get() : undefined,
+      ]);
+      return {
+        ...first,
+        ...summarizeRatings(counts.reduce((sum, count, index) => sum + count * (index + 1), 0),
+          counts.reduce((sum, count) => sum + count, 0)),
+        ratingCounts: { 1: counts[0], 2: counts[1], 3: counts[2], 4: counts[3], 5: counts[4] },
+        userReview: own?.exists ? toReview(own.id, own.data() as StoredReview, true) : mine,
+      };
     },
+    listPage: (tmdbId, cursor, uid) => readPage(tmdbId, uid, cursor),
     async listRatedFilms(uid) {
       const snap = await ratedFilms(uid).orderBy('updatedAt', 'desc').get();
       return snap.docs.map((doc) => doc.data() as FilmRating);
