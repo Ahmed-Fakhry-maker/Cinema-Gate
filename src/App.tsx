@@ -10,6 +10,8 @@ import { AuthProvider, useAuth } from './context/AuthContext.tsx';
 import { api } from './lib/api.ts';
 import type { FilmSummary } from './types/cinema.ts';
 
+const SEARCH_DELAY_MS = 350;
+
 function parseRoute(pathname: string): { view: 'catalogue' | 'watchlist' | 'film'; slug?: string } {
   if (pathname === '/watchlist') {
     return { view: 'watchlist' };
@@ -37,6 +39,9 @@ function CinemaAppShell() {
 
   const [selectedGenre, setSelectedGenre] = useState('All');
   const [searchQuery, setSearchQuery] = useState('');
+  // The query actually sent to the server, once typing pauses.
+  const [appliedQuery, setAppliedQuery] = useState('');
+  const searchPending = searchQuery.trim() !== appliedQuery;
   const [sortBy, setSortBy] = useState<'popular' | 'rating' | 'year' | 'title'>('popular');
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
@@ -52,7 +57,7 @@ function CinemaAppShell() {
     try {
       const res = await api.getFilms({
         genre: selectedGenre,
-        q: searchQuery,
+        q: appliedQuery,
         sort: sortBy,
         page,
       });
@@ -68,7 +73,17 @@ function CinemaAppShell() {
     } finally {
       if (requestId === catalogueRequest.current) setLoading(false);
     }
-  }, [selectedGenre, searchQuery, sortBy, page]);
+  }, [selectedGenre, appliedQuery, sortBy, page]);
+
+  useEffect(() => {
+    if (!searchPending) return;
+    const query = searchQuery.trim();
+    const timer = setTimeout(() => {
+      setAppliedQuery(query);
+      setPage(1);
+    }, query ? SEARCH_DELAY_MS : 0);
+    return () => clearTimeout(timer);
+  }, [searchQuery, searchPending]);
 
   useEffect(() => {
     if (authLoading) return;
@@ -166,7 +181,7 @@ function CinemaAppShell() {
           <CatalogueView
             films={films}
             genres={genres}
-            loading={loading}
+            loading={loading || searchPending}
             error={error}
             selectedGenre={selectedGenre}
             searchQuery={searchQuery}
@@ -187,10 +202,7 @@ function CinemaAppShell() {
               setSelectedGenre(nextGenre);
               setPage(1);
             }}
-            onSearchChange={(q) => {
-              setSearchQuery(q);
-              setPage(1);
-            }}
+            onSearchChange={setSearchQuery}
             onSortChange={(nextSort) => {
               setSortBy(nextSort);
               setPage(1);

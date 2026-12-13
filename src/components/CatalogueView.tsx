@@ -225,7 +225,7 @@ export function CatalogueView({
                   }
                   className="px-3 py-2 text-sm bg-[#131720] border border-white/15 rounded-lg text-white focus:outline-none focus:border-[#E5A00D] cursor-pointer"
                 >
-                  <option value="popular">Most Popular</option>
+                  <option value="popular">{searchQuery.trim() ? 'Best Match' : 'Most Popular'}</option>
                   <option value="rating">Top Rated</option>
                   <option value="year">Newest Releases</option>
                   <option value="title">Title A–Z</option>
@@ -270,7 +270,7 @@ export function CatalogueView({
             <div className="py-16 px-6 text-center bg-[#131720] border border-white/10 rounded-xl">
               <h3 className="font-display text-2xl font-semibold text-white">No matching movies</h3>
               <p className="text-sm text-[#A1A1AA] mt-2">
-                Try another search term or reset your genre filter.
+                Check the spelling, try another title, or reset your filters.
               </p>
               <button
                 type="button"

@@ -280,7 +280,7 @@ export function createApp(
     const savedKeys = await loadWatchlistKeys(authReq.firebaseUid);
 
     const genre = typeof req.query.genre === 'string' ? req.query.genre.trim() : '';
-    const search = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    const search = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 200) : '';
     const rawSort = typeof req.query.sort === 'string' ? req.query.sort.trim() : 'popular';
     const sort: 'rating' | 'popular' | 'year' | 'title' =
       rawSort === 'rating' || rawSort === 'year' || rawSort === 'title' ? rawSort : 'popular';

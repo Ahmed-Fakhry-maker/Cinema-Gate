@@ -339,7 +339,7 @@ describe('TMDB API Client Conventions', () => {
     assert.ok(calls.every(url => Number(url.searchParams.get('page')) <= 500));
   });
 
-  it('filters search by catalogue membership and genre before counting and paginating', async () => {
+  it('searches TMDB once, then applies the vote threshold and genre before counting and paginating', async () => {
     const calls: URL[] = [];
     const client = createTmdbClient({
       apiKey: 'test',
@@ -354,9 +354,8 @@ describe('TMDB API Client Conventions', () => {
         return Response.json({ page, total_pages: 6, total_results: 103,
           results: Array.from({ length: page === 6 ? 3 : 20 }, (_, i) => {
             const id = (page - 1) * 20 + i + 1;
-            return { id, title: `Home film ${id}`, original_title: `Maison ${id}`, popularity: 200 - id,
-              genre_ids: [id % 3 === 0 ? 37 : 18], vote_count: id === 101 ? 499 : 500,
-              adult: id === 102, vote_average: id / 20,
+            return { id, title: `Home film ${id}`, genre_ids: [id % 3 === 0 ? 37 : 18],
+              vote_count: id === 101 ? 499 : 500, adult: id === 102, vote_average: id / 20,
             };
           }),
         });
@@ -366,28 +365,57 @@ describe('TMDB API Client Conventions', () => {
     assert.equal(search.totalPages, 2);
     assert.equal(search.movies.length, 41);
     assert.equal(search.movies.at(-1)?.tmdbId, 103);
-    assert.ok(calls.every(url => url.pathname === '/3/discover/movie' &&
-      url.searchParams.get('vote_count.gte') === '500'));
+    assert.ok(calls.every(url => url.pathname === '/3/search/movie' && url.searchParams.get('query') === 'home'));
     assert.equal(calls.length, 6);
     calls.length = 0;
-    const drama = await client.browseMovies({ q: 'home', genre: '18', page: 2 });
+    assert.equal((await client.browseMovies({ q: 'home' })).movies[0].tmdbId, 1, 'best match stays first');
+    const drama = await client.browseMovies({ q: 'Home', genre: '18', page: 2 });
     assert.equal(drama.totalPages, 2);
     assert.equal(drama.movies.length, 8);
     assert.ok(drama.movies.every(movie => movie.genres.includes('Drama')));
-    const western = await client.browseMovies({ q: 'MAISON', genre: 'Western', page: 2, sort: 'rating' });
+    const western = await client.browseMovies({ q: 'HOME', genre: 'Western', page: 2, sort: 'rating' });
     assert.equal(western.totalPages, 1);
     assert.equal(western.page, 1);
     assert.equal(western.movies.length, 33);
     assert.equal(western.movies[0].tmdbId, 99);
-    const empty = await client.browseMovies({ q: 'does not match', genre: 'Drama', page: 10 });
-    assert.equal(empty.totalPages, 1);
-    assert.equal(empty.page, 1);
-    assert.deepEqual(empty.movies, []);
-    assert.equal(calls.length, 0, 'searches and genres should reuse the complete catalogue snapshot');
-    await client.browseMovies({ genre: 'Drama', sort: 'rating' });
-    assert.deepEqual(calls.map(url => url.searchParams.get('page')), ['1', '2', '3']);
-    assert.ok(calls.every(url => url.pathname === '/3/discover/movie' &&
-      url.searchParams.get('with_genres') === '18' && url.searchParams.get('sort_by') === 'vote_average.desc'));
+    assert.equal(calls.length, 0, 'genres, sorts, and pages should reuse one search');
+  });
+
+  it('retries a title with its year, limits broad searches, and does not cache failures', async () => {
+    const calls: URL[] = [];
+    let failing = false;
+    const client = createTmdbClient({
+      apiKey: 'test',
+      fetchImpl: async (input) => {
+        const url = new URL(String(input));
+        if (url.pathname.endsWith('/configuration')) return Response.json({});
+        if (url.pathname.endsWith('/genre/movie/list')) return Response.json({ genres: [] });
+        calls.push(url);
+        if (failing) return Response.json({}, { status: 500 });
+        const query = url.searchParams.get('query');
+        const year = url.searchParams.get('primary_release_year');
+        if (query === 'the') {
+          const page = Number(url.searchParams.get('page'));
+          return Response.json({ total_pages: 500, results: [{ id: page, title: 'The', vote_count: 900 }] });
+        }
+        const match = (query === 'godfather' && year === '1972') || (query === 'blade runner 2049' && !year);
+        return Response.json({ total_pages: 1, results: match ? [{ id: 238, title: 'Match', vote_count: 900 }] : [] });
+      },
+    });
+    assert.equal((await client.browseMovies({ q: 'godfather 1972' })).movies.length, 1);
+    assert.equal(calls.length, 2);
+    calls.length = 0;
+    assert.equal((await client.browseMovies({ q: 'Blade Runner 2049' })).movies.length, 1);
+    assert.equal(calls.length, 1, 'a year inside a real title needs no retry');
+    calls.length = 0;
+    assert.equal((await client.browseMovies({ q: 'the' })).movies.length, 10);
+    assert.equal(calls.length, 10);
+    const empty = await client.browseMovies({ q: 'no such film', page: 10 });
+    assert.deepEqual([empty.page, empty.totalPages, empty.movies.length], [1, 1, 0]);
+    failing = true;
+    await assert.rejects(client.browseMovies({ q: 'godfather (1972)' }));
+    failing = false;
+    assert.equal((await client.browseMovies({ q: 'godfather (1972)' })).movies.length, 1);
   });
 
   it('selects an official YouTube trailer and deduplicates concurrent recommendation requests', async () => {

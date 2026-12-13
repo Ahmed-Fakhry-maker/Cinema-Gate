@@ -55,7 +55,7 @@ Requires Node.js 24 LTS.
 
 ## Catalogue
 
-Browse films with at least **500 TMDB votes**. Every genre and sort option uses this same catalogue, keeping all matching pages accessible and page counts specific to the selected genre. Pages contain up to 60 films. Search matches English or original titles within this catalogue, applies the selected genre before pagination, and shares a five-minute server-side snapshot; the first search on a fresh server may take longer while that snapshot loads.
+Browse films with at least **500 TMDB votes**. Every genre and sort option uses this same catalogue, keeping all matching pages accessible and page counts specific to the selected genre. Pages contain up to 60 films. Search uses TMDB's title search, so accents, hyphens, alternative titles, and a trailing year (“godfather 1972”) all work. Results are limited to the same 500-vote catalogue and come from TMDB's first 200 matches, best match first, so very common words do not list every film containing them. The selected genre is applied before pagination, and results are cached for five minutes.
 
 ## Marquee chatbot
 

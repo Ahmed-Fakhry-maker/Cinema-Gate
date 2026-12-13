@@ -17,6 +17,10 @@ const RECOMMENDATION_CACHE_LIMIT = 512;
 const CATALOGUE_PAGE_BATCH = 3;
 const CATALOGUE_FILM_LIMIT = 60;
 const TMDB_PAGE_LIMIT = 500;
+// TMDB returns search results best match first, so later pages are rarely useful.
+const SEARCH_PAGE_LIMIT = 10;
+const SEARCH_TTL_MS = 1000 * 60 * 5;
+const SEARCH_CACHE_LIMIT = 200;
 
 type TmdbRecommendation = Omit<FilmRecommendation, 'reason'>;
 
@@ -178,7 +182,7 @@ export function createTmdbClient(options?: {
     genres: GenreOption[];
   } | null = null;
 
-  let searchCatalogue: { expiresAt: number; movies: Promise<TmdbRawMovieListItem[]> } | null = null;
+  const searchCache = new Map<string, { expiresAt: number; movies: Promise<TmdbRawMovieListItem[]> }>();
 
   function getActiveApiKey(): string {
     const env = (globalThis as typeof globalThis & { process?: { env?: Record<string, string | undefined> } }).process?.env;
@@ -349,18 +353,15 @@ export function createTmdbClient(options?: {
     let totalPages: number;
     let maxPage: number;
     if (searchQuery) {
-      // Search the same bounded catalogue, then filter and paginate. TMDB's
-      // search endpoint cannot apply the catalogue's vote or genre constraints.
-      const catalogue = await getSearchCatalogue();
-      const query = searchQuery.toLocaleLowerCase('en-US');
-      const matching = catalogue.filter((movie) =>
-        (!matchedGenre || movie.genre_ids?.includes(matchedGenre.id)) &&
-        [movie.title, movie.original_title].some((title) => title?.toLocaleLowerCase('en-US').includes(query)),
-      );
-      matching.sort((a, b) => sort === 'rating' ? (b.vote_average ?? 0) - (a.vote_average ?? 0)
-        : sort === 'year' ? (b.release_date ?? '').localeCompare(a.release_date ?? '')
-        : sort === 'title' ? (a.original_title ?? a.title ?? '').localeCompare(b.original_title ?? b.title ?? '')
-        : (b.popularity ?? 0) - (a.popularity ?? 0));
+      // TMDB's search cannot filter by votes or genre, so do that here before paginating.
+      const found = await searchMovies(searchQuery);
+      const matching = found.filter((movie) => !matchedGenre || movie.genre_ids?.includes(matchedGenre.id));
+      // The default order keeps TMDB's best match first.
+      if (sort !== 'popular') {
+        matching.sort((a, b) => sort === 'rating' ? (b.vote_average ?? 0) - (a.vote_average ?? 0)
+          : sort === 'year' ? (b.release_date ?? '').localeCompare(a.release_date ?? '')
+          : (a.title ?? '').localeCompare(b.title ?? ''));
+      }
       totalPages = Math.max(1, Math.ceil(matching.length / CATALOGUE_FILM_LIMIT));
       maxPage = totalPages;
       page = Math.min(page, maxPage);
@@ -445,33 +446,49 @@ export function createTmdbClient(options?: {
     };
   }
 
-  async function getSearchCatalogue(): Promise<TmdbRawMovieListItem[]> {
-    if (searchCatalogue && searchCatalogue.expiresAt > Date.now()) return searchCatalogue.movies;
+  /** Catalogue films matching a query, best match first. Shared by every genre, sort, and page. */
+  function searchMovies(query: string): Promise<TmdbRawMovieListItem[]> {
+    const key = query.toLocaleLowerCase('en-US').replace(/\s+/g, ' ');
+    const cached = searchCache.get(key);
+    if (cached && cached.expiresAt > Date.now()) return cached.movies;
+    searchCache.delete(key);
+    if (searchCache.size >= SEARCH_CACHE_LIMIT) {
+      const oldest = searchCache.keys().next().value;
+      if (oldest !== undefined) searchCache.delete(oldest);
+    }
+
     const movies = (async () => {
-      const fetchPage = (page: number) => tmdbFetch<TmdbMovieListResponse>('/discover/movie', {
-        language: 'en-US', page, include_adult: 'false', sort_by: 'popularity.desc',
-        'vote_count.gte': CATALOGUE_MIN_VOTES,
-      });
-      const first = await fetchPage(1);
-      const totalPages = first.total_pages ?? 1;
-      if (totalPages > TMDB_PAGE_LIMIT) {
-        throw new TmdbApiError('TMDB_REQUEST_FAILED', 502, 'The catalogue is too large to search completely.');
-      }
-      const items = new Map((first.results ?? []).map(movie => [movie.id, movie]));
-      // Bound concurrency and share this snapshot across searches and genres.
-      for (let start = 2; start <= totalPages; start += 8) {
-        const lists = await Promise.all(Array.from(
-          { length: Math.min(8, totalPages - start + 1) }, (_, i) => fetchPage(start + i),
-        ));
-        for (const list of lists) for (const movie of list.results ?? []) items.set(movie.id, movie);
-      }
-      return [...items.values()].filter(movie => !movie.adult && (movie.vote_count ?? 0) >= CATALOGUE_MIN_VOTES);
+      const found = await fetchSearchResults(key);
+      if (found.length) return found;
+      // TMDB matches titles only, so "godfather 1972" needs its year sent separately. Trying the
+      // text as typed first keeps titles such as "Blade Runner 2049" working.
+      const withYear = key.match(/^(.+?)\s+\(?((?:19|20)\d{2})\)?$/);
+      return withYear ? fetchSearchResults(withYear[1], withYear[2]) : found;
     })().catch((error) => {
-      if (searchCatalogue?.movies === movies) searchCatalogue = null;
+      if (searchCache.get(key)?.movies === movies) searchCache.delete(key);
       throw error;
     });
-    searchCatalogue = { expiresAt: Date.now() + 5 * 60 * 1000, movies };
+    searchCache.set(key, { expiresAt: Date.now() + SEARCH_TTL_MS, movies });
     return movies;
+  }
+
+  async function fetchSearchResults(query: string, year?: string): Promise<TmdbRawMovieListItem[]> {
+    const signal = AbortSignal.timeout(10_000);
+    const fetchPage = (page: number) => tmdbFetch<TmdbMovieListResponse>('/search/movie', {
+      language: 'en-US', query, page, include_adult: 'false', primary_release_year: year,
+    }, signal);
+    const first = await fetchPage(1);
+    const lastPage = Math.min(first.total_pages ?? 1, SEARCH_PAGE_LIMIT);
+    const rest = await Promise.all(
+      Array.from({ length: Math.max(0, lastPage - 1) }, (_, index) => fetchPage(index + 2)),
+    );
+    const items = new Map<number, TmdbRawMovieListItem>();
+    for (const list of [first, ...rest]) {
+      for (const movie of list.results ?? []) {
+        if (!movie.adult && (movie.vote_count ?? 0) >= CATALOGUE_MIN_VOTES && !items.has(movie.id)) items.set(movie.id, movie);
+      }
+    }
+    return [...items.values()];
   }
 
   function getMovieRecommendations(movieId: number): Promise<TmdbRecommendation[]> {
