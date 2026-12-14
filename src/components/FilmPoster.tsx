@@ -1,14 +1,17 @@
 import { Film } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { tmdbImage } from '../lib/images.ts';
 
 interface FilmPosterProps {
   posterUrl: string;
   title: string;
   releaseYear: number;
   className?: string;
+  /** The main poster of a page: loaded at once and in full size. */
+  large?: boolean;
 }
 
-export function FilmPoster({ posterUrl, title, releaseYear, className = '' }: FilmPosterProps) {
+export function FilmPoster({ posterUrl, title, releaseYear, className = '', large = false }: FilmPosterProps) {
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
@@ -37,14 +40,21 @@ export function FilmPoster({ posterUrl, title, releaseYear, className = '' }: Fi
     <div
       className={`aspect-[2/3] w-full overflow-hidden rounded-xl bg-[#131720] border border-white/10 group-hover:border-[#E5A00D] transition-colors duration-200 shadow-lg shadow-black/40 ${className}`}
     >
-      <img
-        src={posterUrl}
-        alt={`${title}${releaseYear > 0 ? ` (${releaseYear})` : ''} movie poster`}
-        loading="lazy"
-        referrerPolicy="no-referrer"
-        onError={() => setFailed(true)}
-        className="w-full h-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.03]"
-      />
+      <picture>
+        {/* Phones show posters about 170px wide, so 342px stays sharp at half the download. */}
+        {!large && <source media="(max-width: 639px)" srcSet={tmdbImage(posterUrl, 'w342')} />}
+        <img
+          srcSet={large ? undefined : `${tmdbImage(posterUrl, 'w342')} 342w, ${tmdbImage(posterUrl, 'w500')} 500w`}
+          sizes={large ? undefined : '260px'}
+          src={posterUrl}
+          alt={`${title}${releaseYear > 0 ? ` (${releaseYear})` : ''} movie poster`}
+          loading={large ? 'eager' : 'lazy'}
+          decoding="async"
+          referrerPolicy="no-referrer"
+          onError={() => setFailed(true)}
+          className="w-full h-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.03]"
+        />
+      </picture>
     </div>
   );
 }

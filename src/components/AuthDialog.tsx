@@ -30,13 +30,8 @@ function GoogleLogo() {
   );
 }
 
-export function AuthModal() {
-  const { authModalOpen } = useAuth();
-  // Mounted only while open, so passwords and errors never linger.
-  return authModalOpen ? <AuthDialog /> : null;
-}
-
-function AuthDialog() {
+/** Mounted only while open, so passwords and errors never linger. */
+export default function AuthDialog() {
   const { authMode, setAuthMode, closeAuthModal, login, signup, loginWithGoogle, resetPassword } = useAuth();
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');

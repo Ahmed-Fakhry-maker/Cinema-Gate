@@ -15,7 +15,7 @@ interface WatchlistViewProps {
   onWatchlistChanged: () => void;
 }
 
-export function WatchlistView({ onOpenFilm, onBrowseCatalogue, onWatchlistChanged }: WatchlistViewProps) {
+export default function WatchlistView({ onOpenFilm, onBrowseCatalogue, onWatchlistChanged }: WatchlistViewProps) {
   const { user, loading: authLoading, openAuthModal } = useAuth();
   const [items, setItems] = useState<WatchlistEntry[]>([]);
   const [loading, setLoading] = useState(false);

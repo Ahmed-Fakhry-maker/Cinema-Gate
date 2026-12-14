@@ -11,6 +11,10 @@ export default defineConfig(() => {
         '@': path.resolve(import.meta.dirname, '.'),
       },
     },
+    build: {
+      // The site's security headers do not allow fonts embedded in the stylesheet.
+      assetsInlineLimit: (file: string) => (file.endsWith('.woff2') ? false : undefined),
+    },
     server: {
       fs: {
         // Vite's defaults plus SQLite files, which hold member data and live under the project root.

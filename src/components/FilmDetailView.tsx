@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useAuth } from '../context/AuthContext.tsx';
 import { useToast } from '../context/ToastContext.tsx';
 import { api } from '../lib/api.ts';
+import { tmdbImage } from '../lib/images.ts';
 import type { FilmDetail } from '../types/cinema.ts';
 import { ConfirmDialog } from './ConfirmDialog.tsx';
 import { FilmPoster } from './FilmPoster.tsx';
@@ -27,7 +28,7 @@ function formatDate(dateString: string): string {
   });
 }
 
-export function FilmDetailView({ slug, backLabel, onBack, onFilmChanged }: FilmDetailViewProps) {
+export default function FilmDetailView({ slug, backLabel, onBack, onFilmChanged }: FilmDetailViewProps) {
   const { user, openAuthModal } = useAuth();
   const showToast = useToast();
   const latestLoad = useRef(0);
@@ -225,13 +226,17 @@ export function FilmDetailView({ slug, backLabel, onBack, onFilmChanged }: FilmD
       {/* Full-Width Backdrop Stage */}
       <div className="relative h-64 sm:h-80 lg:h-[420px] w-full overflow-hidden bg-[#131720] border-b border-white/10">
         {film.backdropUrl && !backdropFailed ? (
-          <img
-            src={film.backdropUrl}
-            alt={`${film.title} backdrop`}
-            referrerPolicy="no-referrer"
-            onError={() => setBackdropFailed(true)}
-            className="w-full h-full object-cover object-center opacity-60"
-          />
+          <picture>
+            <source media="(max-width: 767px)" srcSet={tmdbImage(film.backdropUrl, 'w780')} />
+            <img
+              src={film.backdropUrl}
+              alt={`${film.title} backdrop`}
+              fetchPriority="high"
+              referrerPolicy="no-referrer"
+              onError={() => setBackdropFailed(true)}
+              className="w-full h-full object-cover object-center opacity-60"
+            />
+          </picture>
         ) : (
           <div className="w-full h-full bg-gradient-to-br from-[#1B2130] via-[#121620] to-[#0B0D11]" />
         )}
@@ -253,7 +258,7 @@ export function FilmDetailView({ slug, backLabel, onBack, onFilmChanged }: FilmD
       <div className="max-w-7xl mx-auto px-4 sm:px-8 -mt-24 sm:-mt-32 relative z-10">
         <section className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
           <div className="lg:col-span-3 max-w-[260px] mx-auto lg:max-w-none w-full">
-            <FilmPoster posterUrl={film.posterUrl} title={film.title} releaseYear={film.releaseYear} />
+            <FilmPoster large posterUrl={film.posterUrl} title={film.title} releaseYear={film.releaseYear} />
 
             <button
               type="button"

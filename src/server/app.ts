@@ -161,8 +161,8 @@ export function createApp(
               directives: {
                 defaultSrc: ["'self'"],
                 scriptSrc: ["'self'", 'https://apis.google.com'],
-                styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
-                fontSrc: ['https://fonts.gstatic.com'],
+                styleSrc: ["'self'", "'unsafe-inline'"],
+                fontSrc: ["'self'"],
                 imgSrc: ["'self'", 'data:', 'https://image.tmdb.org'],
                 frameSrc: ['https://www.youtube-nocookie.com', 'https://cinema-gate-a0d5f.firebaseapp.com'],
                 connectSrc: ["'self'", 'https://identitytoolkit.googleapis.com', 'https://securetoken.googleapis.com'],

@@ -20,7 +20,7 @@ function MarqueeWordmark() {
   return <span className="font-display whitespace-nowrap text-white"><span className="text-[#E5A00D]">M</span>arquee</span>;
 }
 
-export function FilmChatbot({ genres, onOpenFilm }: {
+export default function FilmChatbot({ genres, onOpenFilm }: {
   genres: string[];
   onOpenFilm: (slug: string) => void;
 }) {

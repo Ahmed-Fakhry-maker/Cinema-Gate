@@ -1,0 +1,147 @@
+import { expect, test as base, type Page } from '@playwright/test';
+
+// One pixel, so posters load without the internet.
+const PIXEL = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+const json = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url');
+
+/** Keeps every test offline, plays the part of Firebase, and fails on errors a visitor's browser would log. */
+const test = base.extend<{ outside: string[]; site: void }>({
+  outside: async ({}, use) => { await use([]); },
+  site: [async ({ page, outside }, use, info) => {
+    const problems: string[] = [];
+    page.on('pageerror', (error) => problems.push(error.message));
+    page.on('console', (message) => {
+      if (/Content Security Policy/.test(message.text())) problems.push(message.text());
+    });
+    const uid = `user-${info.testId}`;
+    const email = `${uid}@example.com`;
+    await page.route(/^https:\/\//, async (route) => {
+      const url = route.request().url();
+      outside.push(url);
+      if (url.startsWith('https://image.tmdb.org/')) return route.fulfill({ contentType: 'image/png', body: PIXEL });
+      if (url.includes('accounts:signInWithPassword')) {
+        const now = Math.floor(Date.now() / 1000);
+        const idToken = `${json({ alg: 'none' })}.${json({ sub: uid, email, name: 'Test Person', iat: now, exp: now + 3600 })}.x`;
+        return route.fulfill({ json: { localId: uid, email, displayName: 'Test Person', idToken, refreshToken: 'r', expiresIn: '3600' } });
+      }
+      if (url.includes('accounts:lookup')) {
+        return route.fulfill({ json: { users: [{ localId: uid, email, displayName: 'Test Person', providerUserInfo: [{ providerId: 'password', email, rawId: email }] }] } });
+      }
+      return route.abort();
+    });
+    await use();
+    expect(problems).toEqual([]);
+  }, { auto: true }],
+});
+
+const films = (page: Page) => page.locator('.film-grid article');
+
+async function open(page: Page, path = '/') {
+  await page.addInitScript(() => localStorage.setItem('cinema-gate-analytics', 'declined'));
+  await page.goto(path);
+}
+
+async function signIn(page: Page) {
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Email Address').fill('someone@example.com');
+  await dialog.getByLabel('Password', { exact: true }).fill('not-a-real-password');
+  await dialog.getByRole('button', { name: 'Sign In', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Account: Test Person' })).toBeVisible();
+}
+
+test('browsing keeps filters, page, and scroll position', async ({ page }) => {
+  await open(page, '/?genre=Drama&page=2');
+  await expect(page.getByRole('heading', { name: 'Drama Movies' })).toBeVisible();
+  await expect(films(page)).toHaveCount(5);
+  await page.goto('/');
+  await expect(films(page)).toHaveCount(60);
+  const link = films(page).nth(40).getByRole('heading').getByRole('link');
+  await link.scrollIntoViewIfNeeded();
+  const before = await page.evaluate(() => window.scrollY);
+  expect(before).toBeGreaterThan(500);
+  await link.click();
+  await expect(page).toHaveTitle('Test Film 41 (2001) – Cinema Gate');
+  await page.getByRole('button', { name: 'Back to Browse' }).click();
+  await expect(films(page)).toHaveCount(60);
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(before - 50);
+});
+
+test('search finds a film and can be shared as a link', async ({ page }) => {
+  await open(page);
+  await page.getByLabel('Search movies').fill('spider');
+  await expect(films(page)).toHaveCount(1);
+  await expect(page).toHaveURL('/?q=spider');
+  await page.reload();
+  await expect(page.getByLabel('Search movies')).toHaveValue('spider');
+  await expect(films(page).getByRole('heading')).toHaveText('Spider Garden');
+});
+
+test('film pages open directly, and unknown addresses say so', async ({ page }) => {
+  await open(page, '/films/7');
+  await expect(page.getByRole('heading', { level: 1, name: 'Spider Garden' })).toBeVisible();
+  await page.goto('/films/99999');
+  await expect(page.getByRole('heading', { name: 'Movie Unavailable' })).toBeVisible();
+  await page.goto('/no-such-page');
+  await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible();
+});
+
+test('saving while signed out finishes after signing in, and removing can be undone', async ({ page }) => {
+  await open(page);
+  await page.getByRole('button', { name: 'Add Test Film 3 to watchlist' }).click();
+  await expect(page.getByLabel('Email Address')).toBeFocused();
+  await signIn(page);
+  await expect(page.getByText('Test Film 3 is on your watchlist.')).toBeVisible();
+  await page.getByRole('navigation', { name: 'Primary navigation' }).getByRole('link', { name: 'Watchlist' }).click();
+  await page.getByRole('button', { name: 'Remove Test Film 3 from watchlist' }).click();
+  await expect(page.getByRole('heading', { name: 'Your watchlist is empty' })).toBeVisible();
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(page.getByRole('heading', { name: 'Test Film 3' })).toBeVisible();
+});
+
+test('a review can be written and deleted', async ({ page }) => {
+  await open(page, `/films/${test.info().project.name === 'phone' ? 10 : 11}`);
+  await page.getByRole('main').getByRole('button', { name: 'Sign In' }).click();
+  await signIn(page);
+  await page.getByRole('radio', { name: '4 stars' }).check();
+  await page.getByLabel('Written Review').fill('Worth watching.');
+  await page.getByRole('button', { name: 'Publish Review' }).click();
+  await expect(page.getByRole('article').getByText('Worth watching.')).toBeVisible();
+  await page.getByRole('button', { name: 'Delete', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Delete Review' }).click();
+  await expect(page.getByText('Your review has been removed.')).toBeVisible();
+  await expect(page.getByRole('article')).toHaveCount(0);
+});
+
+test('analytics loads only after the visitor accepts', async ({ page, outside }) => {
+  const google = () => outside.filter((url) => /googletagmanager|google-analytics|firebaseinstallations/.test(url));
+  const banner = page.getByRole('region', { name: 'Visitor statistics' });
+  await page.goto('/');
+  await expect(films(page)).toHaveCount(60);
+  await expect(banner).toBeVisible();
+  // The chat button stays clear of the banner.
+  await expect.poll(async () => {
+    const chat = (await page.getByRole('button', { name: 'Ask Marquee' }).boundingBox())!;
+    return (await banner.boundingBox())!.y - (chat.y + chat.height);
+  }).toBeGreaterThanOrEqual(0);
+
+  await banner.getByRole('button', { name: 'Decline' }).click();
+  await page.reload();
+  await expect(films(page)).toHaveCount(60);
+  await expect(banner).toBeHidden();
+  expect(google()).toEqual([]);
+
+  await page.getByRole('button', { name: 'Cookie settings' }).click();
+  await expect(banner).toBeFocused();
+  await banner.getByRole('button', { name: 'Accept' }).click();
+  await expect.poll(() => google().length).toBeGreaterThan(0);
+});
+
+test('every page credits TMDB and fits the screen', async ({ page }) => {
+  for (const path of ['/', '/films/7', '/watchlist']) {
+    await open(page, path);
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+    await expect(page.getByText('This product uses the TMDB API but is not endorsed or certified by TMDB.')).toBeVisible();
+    await expect(page.getByAltText('The Movie Database (TMDB)')).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+  }
+});

@@ -2,6 +2,7 @@ import { AlertCircle, Bookmark, Check, ChevronLeft, ChevronRight, RefreshCw, Sea
 import { useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { FilmSummary } from '../types/cinema.ts';
+import { tmdbImage } from '../lib/images.ts';
 import { filmPath } from '../lib/routes.ts';
 import { AppLink } from './AppLink.tsx';
 import { FilmPoster } from './FilmPoster.tsx';
@@ -99,13 +100,17 @@ export function CatalogueView({
       {showFeatured && (
         <section className="relative overflow-hidden border-b border-white/10 bg-[#0B0D11]">
           {featuredFilm.backdropUrl && !heroBackdropFailed ? (
-            <img
-              src={featuredFilm.backdropUrl}
-              alt={`${featuredFilm.title} film backdrop`}
-              referrerPolicy="no-referrer"
-              onError={() => setHeroBackdropFailed(true)}
-              className="absolute inset-0 w-full h-full object-cover object-center opacity-55"
-            />
+            <picture>
+              <source media="(max-width: 767px)" srcSet={tmdbImage(featuredFilm.backdropUrl, 'w780')} />
+              <img
+                src={featuredFilm.backdropUrl}
+                alt={`${featuredFilm.title} film backdrop`}
+                fetchPriority="high"
+                referrerPolicy="no-referrer"
+                onError={() => setHeroBackdropFailed(true)}
+                className="absolute inset-0 w-full h-full object-cover object-center opacity-55"
+              />
+            </picture>
           ) : (
             <div className="absolute inset-0 bg-gradient-to-br from-[#181D29] via-[#0E1118] to-[#0B0D11]" />
           )}

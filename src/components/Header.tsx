@@ -1,5 +1,4 @@
 import { useEffect, useRef } from 'react';
-import gsap from 'gsap';
 import { useAuth } from '../context/AuthContext.tsx';
 import { AccountMenu } from './AccountMenu.tsx';
 import { AppLink } from './AppLink.tsx';
@@ -14,37 +13,51 @@ const LINKS: Array<{ label: string; path: string; routes: ActiveRoute[] }> = [
 
 interface HeaderProps {
   activeRoute: ActiveRoute;
+  animateLogo: boolean;
   onNavigate: (path: string) => void;
 }
 
-export function Header({ activeRoute, onNavigate }: HeaderProps) {
+export function Header({ activeRoute, animateLogo, onNavigate }: HeaderProps) {
   const { user, openAuthModal } = useAuth();
   const logoRef = useRef<HTMLAnchorElement>(null);
 
   // Loop: C and G slide together (rest of the name hidden), then part to reveal it. Deliberately ignores prefers-reduced-motion (requested).
   useEffect(() => {
-    const ctx = gsap.context(() => {
-      const q = gsap.utils.selector(logoRef);
-      const [c, g, rest] = [q('.logo-c'), q('.logo-g'), q('.logo-rest')];
-      // Half the gap between C and G: each letter moves this far to touch the other.
-      const half = () => {
-        const [ce, ge] = [c[0] as HTMLElement, g[0] as HTMLElement];
-        return (ge.offsetLeft - ce.offsetLeft - ce.offsetWidth) / 2;
-      };
-      const tl = gsap.timeline({ repeat: -1 });
-      tl.fromTo(c, { x: half }, { x: 0, duration: 1.2, ease: 'power3.inOut' }, 0.4)
-        .fromTo(g, { x: () => -half() }, { x: 0, duration: 1.2, ease: 'power3.inOut' }, 0.4)
-        .fromTo(rest, { opacity: 0 }, { opacity: 1, duration: 0.7 }, 0.8)
-        .to(c, { x: half, duration: 1.2, ease: 'power3.inOut' }, '+=3')
-        .to(g, { x: () => -half(), duration: 1.2, ease: 'power3.inOut' }, '<')
-        .to(rest, { opacity: 0, duration: 0.6 }, '<');
-      // Fonts load late and change the gap; re-measure on any size change.
-      const ro = new ResizeObserver(() => tl.invalidate());
-      ro.observe(logoRef.current!);
-      return () => ro.disconnect();
-    }, logoRef);
-    return () => ctx.revert();
-  }, []);
+    if (!animateLogo) return;
+    let ctx: { revert: () => void } | undefined;
+    let cancelled = false;
+    void import('gsap').then(({ default: gsap }) => {
+      if (cancelled) return;
+      ctx = gsap.context(() => {
+        const q = gsap.utils.selector(logoRef);
+        const [c, g, rest] = [q('.logo-c'), q('.logo-g'), q('.logo-rest')];
+        // Half the gap between C and G: each letter moves this far to touch the other.
+        const half = () => {
+          const [ce, ge] = [c[0] as HTMLElement, g[0] as HTMLElement];
+          return (ge.offsetLeft - ce.offsetLeft - ce.offsetWidth) / 2;
+        };
+        const tl = gsap.timeline({ repeat: -1 });
+        tl.fromTo(c, { x: half }, { x: 0, duration: 1.2, ease: 'power3.inOut' }, 0.4)
+          .fromTo(g, { x: () => -half() }, { x: 0, duration: 1.2, ease: 'power3.inOut' }, 0.4)
+          .fromTo(rest, { opacity: 0 }, { opacity: 1, duration: 0.7 }, 0.8)
+          .to(c, { x: half, duration: 1.2, ease: 'power3.inOut' }, '+=3')
+          .to(g, { x: () => -half(), duration: 1.2, ease: 'power3.inOut' }, '<')
+          .to(rest, { opacity: 0, duration: 0.6 }, '<');
+        // The full name is already on screen, so start from there.
+        tl.seek(1.6);
+        // Fonts load late and change the gap; re-measure on any size change.
+        const ro = new ResizeObserver(() => tl.invalidate());
+        ro.observe(logoRef.current!);
+        return () => ro.disconnect();
+      }, logoRef);
+    }).catch(() => {
+      // The name simply stays still.
+    });
+    return () => {
+      cancelled = true;
+      ctx?.revert();
+    };
+  }, [animateLogo]);
 
   return (
     // On phones the logo row (56px) scrolls away and the links stay; keyboard focus brings it back.

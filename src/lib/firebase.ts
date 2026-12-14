@@ -1,6 +1,5 @@
 // Import the functions you need from the SDKs you need
 import { initializeApp } from 'firebase/app';
-import { getAnalytics } from 'firebase/analytics';
 import { connectAuthEmulator, getAuth } from 'firebase/auth';
 
 // Your web app's Firebase configuration
@@ -41,13 +40,3 @@ export async function preloadGoogleSignIn(): Promise<void> {
     // The click tries again and reports any failure.
   }
 }
-
-let analytics: ReturnType<typeof getAnalytics> | null = null;
-if (typeof window !== 'undefined') {
-  try {
-    analytics = getAnalytics(app);
-  } catch {
-    // Analytics is optional or unsupported in this environment
-  }
-}
-export { analytics };

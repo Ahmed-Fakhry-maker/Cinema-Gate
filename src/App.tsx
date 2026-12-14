@@ -1,15 +1,15 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { AuthModal } from './components/AuthModal.tsx';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import tmdbLogo from './assets/tmdb.svg';
+import { AnalyticsBanner } from './components/AnalyticsBanner.tsx';
 import { CatalogueView } from './components/CatalogueView.tsx';
-import { FilmDetailView } from './components/FilmDetailView.tsx';
-import { FilmChatbot } from './components/FilmChatbot.tsx';
 import { AppLink } from './components/AppLink.tsx';
+import FilmDetailView from './components/FilmDetailView.tsx';
 import { Header, type ActiveRoute } from './components/Header.tsx';
 import { NotFoundView } from './components/NotFoundView.tsx';
 import { Recommendations } from './components/Recommendations.tsx';
-import { WatchlistView } from './components/WatchlistView.tsx';
 import { AuthProvider, useAuth } from './context/AuthContext.tsx';
 import { ToastProvider, useToast } from './context/ToastContext.tsx';
+import { applyAnalyticsChoice, savedAnalyticsChoice } from './lib/analytics.ts';
 import { api } from './lib/api.ts';
 import { useNavigation, useScrollRestoration } from './lib/navigation.ts';
 import { cataloguePath, filmPath, parseCatalogueQuery, parseRoute, type CatalogueQuery } from './lib/routes.ts';
@@ -17,8 +17,14 @@ import type { FilmSummary } from './types/cinema.ts';
 
 const SEARCH_DELAY_MS = 350;
 
+// Loaded when first needed, so the first page opens sooner.
+const loadAuthDialog = () => import('./components/AuthDialog.tsx');
+const AuthDialog = lazy(loadAuthDialog);
+const WatchlistView = lazy(() => import('./components/WatchlistView.tsx'));
+const FilmChatbot = lazy(() => import('./components/FilmChatbot.tsx'));
+
 function CinemaAppShell() {
-  const { user, loading: authLoading, openAuthModal } = useAuth();
+  const { user, loading: authLoading, authModalOpen, openAuthModal } = useAuth();
   const showToast = useToast();
   const { entry, navigate } = useNavigation();
   const route = parseRoute(entry.pathname);
@@ -119,6 +125,24 @@ function CinemaAppShell() {
   const catalogueTitle = appliedQuery ? `“${appliedQuery}”`
     : selectedGenre !== 'All' ? `${selectedGenre} Movies`
     : sortBy === 'rating' ? 'Top Rated Movies' : '';
+  // Extras wait until the films and their first images are in, so they don't slow them down.
+  const [settled, setSettled] = useState(false);
+  useEffect(() => {
+    if (loading || settled) return;
+    const timer = setTimeout(() => {
+      setSettled(true);
+      void loadAuthDialog().catch(() => {});
+    }, 1500);
+    return () => clearTimeout(timer);
+  }, [loading, settled]);
+
+  const [analyticsBanner, setAnalyticsBanner] = useState<'hidden' | 'first' | 'reopened'>(
+    () => (savedAnalyticsChoice() ? 'hidden' : 'first'),
+  );
+  useEffect(() => {
+    if (savedAnalyticsChoice() === 'accepted') void applyAnalyticsChoice('accepted');
+  }, []);
+
   const pageTitle = route.view === 'watchlist' ? 'Your Watchlist'
     : route.view === 'not-found' ? 'Page not found'
     : route.view === 'catalogue' ? catalogueTitle : '';
@@ -182,9 +206,10 @@ function CinemaAppShell() {
       >
         Skip to content
       </a>
-      <Header activeRoute={activeNav} onNavigate={navigate} />
+      <Header activeRoute={activeNav} animateLogo={settled} onNavigate={navigate} />
 
       <div id="content" tabIndex={-1} className="flex-1 outline-none">
+        <Suspense fallback={<div className="min-h-screen" aria-busy="true" />}>
         {route.view === 'watchlist' ? (
           <WatchlistView
             onOpenFilm={openFilm}
@@ -232,16 +257,26 @@ function CinemaAppShell() {
             onToggleWatchlist={handleToggleWatchlist}
           />
         )}
+        </Suspense>
       </div>
 
       <footer className="border-t border-white/10 bg-[#0E1117]">
         <div className="max-w-7xl mx-auto px-4 sm:px-8 pt-8 pb-24 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-xs text-[#A1A1AA]">
           <div className="flex flex-wrap items-center gap-3">
             <span className="font-display text-base font-bold text-white">Cinema Gate</span>
-            <span aria-hidden="true">·</span>
-            <span>Film data and imagery provided by TMDB</span>
+            <a
+              href="https://www.themoviedb.org/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="min-h-[44px] inline-flex items-center"
+            >
+              <img src={tmdbLogo} alt="The Movie Database (TMDB)" width="92" height="12" />
+            </a>
+            <p className="basis-full leading-relaxed">
+              This product uses the TMDB API but is not endorsed or certified by TMDB.
+            </p>
           </div>
-          <div className="flex items-center gap-6">
+          <div className="flex flex-wrap items-center gap-x-6">
             {[['Browse', '/'], ['Top Rated', '/?sort=rating'], ['Watchlist', '/watchlist']].map(([label, path]) => (
               <AppLink
                 key={path}
@@ -252,12 +287,28 @@ function CinemaAppShell() {
                 {label}
               </AppLink>
             ))}
+            <button
+              type="button"
+              onClick={() => setAnalyticsBanner('reopened')}
+              className="min-h-[44px] hover:text-white transition-colors cursor-pointer"
+            >
+              Cookie settings
+            </button>
           </div>
         </div>
       </footer>
 
-      <AuthModal />
-      <FilmChatbot genres={genres} onOpenFilm={openFilm} />
+      <Suspense fallback={null}>{authModalOpen && <AuthDialog />}</Suspense>
+      <Suspense fallback={null}>{settled && <FilmChatbot genres={genres} onOpenFilm={openFilm} />}</Suspense>
+      {analyticsBanner !== 'hidden' && (
+        <AnalyticsBanner
+          reopened={analyticsBanner === 'reopened'}
+          onChoose={(choice) => {
+            setAnalyticsBanner('hidden');
+            void applyAnalyticsChoice(choice);
+          }}
+        />
+      )}
     </div>
   );
 }

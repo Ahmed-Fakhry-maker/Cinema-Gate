@@ -9,7 +9,7 @@ A sleek, full-stack movie browsing website powered by The Movie Database (TMDB) 
 - **External Movie Data:** TMDB API v3 (`https://api.themoviedb.org/3`) via server-side proxy routes (`src/server/tmdb.ts`)
 - **Database:** SQLite (`node:sqlite` `DatabaseSync`) stored in `data/cinema.db` for local account records, member reviews, and watchlists (optional Firestore watchlist storage)
 - **Authentication:** Firebase Authentication with server-verified ID tokens
-- **Testing:** Node.js native test runner (`tsx --test`)
+- **Testing:** Node.js native test runner (`tsx --test`) and Playwright browser tests
 
 ## Configuring Your TMDB API Key
 
@@ -45,6 +45,12 @@ Requires Node.js 24 LTS.
 3. **Run the automated tests:**
    ```bash
    npm test
+   ```
+
+   Browser tests run the built site with made-up films and accounts. Download their browser once with
+   `npx playwright install chromium`, or set `BROWSER_CHANNEL=msedge` (or `chrome`) to use an installed one:
+   ```bash
+   npm run test:browser
    ```
 
    To try signed-in features with throwaway accounts instead of the real Firebase project, start the
