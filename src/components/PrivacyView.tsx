@@ -66,6 +66,16 @@ export default function PrivacyView({ onOpenCookieSettings }: { onOpenCookieSett
           before they are erased too.
         </p>
       </Section>
+
+      <Section title="Contact">
+        <p>For questions about your privacy or your information, email us.</p>
+        <a
+          href="mailto:ahmedfakhry260@gmail.com"
+          className="inline-flex min-h-[44px] items-center font-medium text-[#E5A00D] hover:text-[#F5B82E] hover:underline"
+        >
+          ahmedfakhry260@gmail.com
+        </a>
+      </Section>
     </main>
   );
 }

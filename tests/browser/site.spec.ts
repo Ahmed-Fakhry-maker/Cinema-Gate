@@ -245,3 +245,11 @@ test('every page credits TMDB and fits the screen', async ({ page }) => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
   }
 });
+
+test('the privacy page gives an email address that is easy to tap', async ({ page }) => {
+  await open(page, '/privacy');
+  await expect(page.getByRole('heading', { name: 'Contact' })).toBeVisible();
+  const email = page.getByRole('main').getByRole('link', { name: /@/ });
+  await expect(email).toHaveAttribute('href', `mailto:${await email.innerText()}`);
+  expect((await email.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+});
