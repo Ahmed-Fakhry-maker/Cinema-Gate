@@ -580,15 +580,26 @@ describe('Accounts and Moderation', () => {
     assert.deepEqual((await apiFetch('/api/watchlist', { token })).body.watchlist, []);
   });
 
-  it('takes reviews only from people who confirmed their email, but lets anyone delete theirs', async () => {
+  it('treats people as signed out until they confirm their email', async () => {
     const token = 'uid-unsure|unsure@cinemagate.example|Unsure';
     const review = { method: 'PUT', body: JSON.stringify({ rating: 4, comment: 'Pretty good.' }) };
-    const refused = await apiFetch('/api/films/27205/review', { token: `${token}|0|unconfirmed`, ...review });
-    assert.equal(refused.status, 403);
-    assert.equal(refused.body.code, 'EMAIL_NOT_CONFIRMED');
-    assert.equal((await apiFetch('/api/watchlist/27205', { token: `${token}|0|unconfirmed`, method: 'POST' })).status, 201);
+    const unconfirmed = `${token}|0|unconfirmed`;
+    assert.equal((await apiFetch('/api/auth/me', { token: unconfirmed })).body.user, null);
+    assert.equal((await apiFetch('/api/films/27205', { token: unconfirmed })).status, 200, 'browsing still works');
+    for (const [path, options] of [
+      ['/api/films/27205/review', review],
+      ['/api/films/27205/review', { method: 'DELETE' }],
+      ['/api/watchlist', {}],
+      ['/api/watchlist/27205', { method: 'POST' }],
+      ['/api/recommendations', {}],
+    ] as const) {
+      const refused = await apiFetch(path, { token: unconfirmed, ...options });
+      assert.equal(refused.status, 403, path);
+      assert.equal(refused.body.code, 'EMAIL_NOT_CONFIRMED');
+    }
+    const { count } = db.prepare("SELECT COUNT(*) AS count FROM users WHERE firebase_uid = 'uid-unsure'").get() as { count: number };
+    assert.equal(count, 0);
     assert.equal((await apiFetch('/api/films/27205/review', { token, ...review })).status, 200);
-    assert.equal((await apiFetch('/api/films/27205/review', { token: `${token}|0|unconfirmed`, method: 'DELETE' })).status, 200);
   });
 
   it('sends reported reviews to moderators, who keep or remove them', async () => {

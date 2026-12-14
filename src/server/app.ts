@@ -163,9 +163,9 @@ export function createApp(
   const reports = options?.reportStore ?? createSqliteReportStore(db);
   const moderatorEmails = new Set((options?.moderatorEmails ?? process.env.MODERATOR_EMAILS?.split(',') ?? [])
     .map((email) => email.trim().toLowerCase()).filter(Boolean));
-  // The address must be confirmed, or anyone could sign up with a moderator's.
+  // Only people with a confirmed address have a user, so nobody can sign up with a moderator's.
   const isModerator = (req: AuthenticatedRequest) =>
-    Boolean(req.user && req.emailVerified && req.email && moderatorEmails.has(req.email));
+    Boolean(req.user && req.email && moderatorEmails.has(req.email));
   const readOptional = createOptionalReader(options?.optionalReads);
   const app = express();
   // CSP is production-only: the Vite dev server relies on inline scripts and HMR websockets.
@@ -613,10 +613,6 @@ export function createApp(
     const authReq = req as unknown as AuthenticatedRequest;
     const userId = authReq.user!.id;
     const slug = req.params.slug;
-    if (!authReq.emailVerified) {
-      res.status(403).json({ error: 'Please confirm your email address before writing a review.', code: 'EMAIL_NOT_CONFIRMED' });
-      return;
-    }
 
     try {
       const resolved = await ensureFilmRecord(slug);

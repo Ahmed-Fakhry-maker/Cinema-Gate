@@ -1,13 +1,13 @@
 import { useEffect, useState } from 'react';
 import { useAuth } from '../context/AuthContext.tsx';
-import { useToast } from '../context/ToastContext.tsx';
 
-/** Takes the place of the review form until the person's email address is confirmed. */
-export function ConfirmEmailPrompt({ email }: { email: string }) {
+/** The last step of signing in, for people who haven't opened the link in their confirmation email. */
+export function ConfirmEmailPrompt({ email, link }: { email: string; link: 'sent' | 'failed' | null }) {
   const { sendConfirmationEmail, checkEmailConfirmed } = useAuth();
-  const showToast = useToast();
   const [busy, setBusy] = useState<'sending' | 'checking' | null>(null);
-  const [message, setMessage] = useState<{ error: boolean; text: string } | null>(null);
+  const [message, setMessage] = useState<{ error: boolean; text: string } | null>(
+    link === 'failed' ? { error: true, text: 'Your account is ready, but we couldn’t send the email. Please send a new link.' } : null,
+  );
 
   useEffect(() => {
     // The link opens in another tab or on a phone, so look again when they come back here.
@@ -36,16 +36,16 @@ export function ConfirmEmailPrompt({ email }: { email: string }) {
   });
 
   const check = () => run('checking', async () => {
-    if (await checkEmailConfirmed()) showToast('Thanks, your email is confirmed.');
-    else setMessage({ error: true, text: 'Your address isn’t confirmed yet. Open the link in the email first.' });
+    // Once confirmed, the dialog closes and takes this with it.
+    if (!(await checkEmailConfirmed())) setMessage({ error: true, text: 'Your address isn’t confirmed yet. Open the link in the email first.' });
   });
 
   return (
-    <div className="mt-5">
-      <h3 className="text-sm font-semibold text-white">Confirm your email first</h3>
-      <p className="mt-1.5 text-sm text-[#A1A1AA] leading-relaxed break-words">
-        This keeps out fake reviews. Open the link in our confirmation email to <strong className="text-white">{email}</strong>,
-        then come back here. If it hasn’t arrived, check your spam folder or send a new link.
+    <div className="mt-6">
+      <p className="text-sm text-[#E4E4E7] leading-relaxed break-words">
+        {link === 'sent' ? 'We sent a link to ' : 'Before you can sign in, open the link in our confirmation email to '}
+        <strong className="text-white">{email}</strong>.{link === 'sent' && ' Open it to finish signing in.'}{' '}
+        If it hasn’t arrived, check your spam folder or send a new link.
       </p>
       {message && (
         <p role="status" className={`mt-4 text-sm px-3.5 py-2.5 rounded-lg border ${
@@ -58,6 +58,7 @@ export function ConfirmEmailPrompt({ email }: { email: string }) {
       <div className="mt-4 flex flex-wrap gap-3">
         <button
           type="button"
+          autoFocus
           disabled={busy !== null}
           onClick={() => void check()}
           className="min-h-[44px] px-4 text-sm font-semibold text-[#0B0D11] bg-[#E5A00D] rounded-lg hover:bg-[#F5B82E] disabled:opacity-60 transition-colors cursor-pointer"

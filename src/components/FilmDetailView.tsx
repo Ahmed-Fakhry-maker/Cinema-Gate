@@ -6,7 +6,6 @@ import { api } from '../lib/api.ts';
 import { tmdbImage } from '../lib/images.ts';
 import type { FilmDetail, ReviewItem } from '../types/cinema.ts';
 import { ConfirmDialog } from './ConfirmDialog.tsx';
-import { ConfirmEmailPrompt } from './ConfirmEmailPrompt.tsx';
 import { FilmPoster } from './FilmPoster.tsx';
 import { FilmTrailer } from './FilmTrailer.tsx';
 import { StarRatingDisplay, StarRatingInput } from './StarRating.tsx';
@@ -32,7 +31,7 @@ function formatDate(dateString: string): string {
 }
 
 export default function FilmDetailView({ slug, backLabel, onBack, onFilmChanged }: FilmDetailViewProps) {
-  const { user, emailConfirmed, openAuthModal } = useAuth();
+  const { user, openAuthModal } = useAuth();
   const showToast = useToast();
   const latestLoad = useRef(0);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
@@ -480,12 +479,7 @@ export default function FilmDetailView({ slug, backLabel, onBack, onFilmChanged 
                 )}
               </div>
 
-              {user && !emailConfirmed ? (
-                <>
-                  <ConfirmEmailPrompt email={user.email} />
-                  {feedback && <div className="mt-4">{feedback}</div>}
-                </>
-              ) : user ? (
+              {user ? (
                 <form onSubmit={handleSubmitReview} className="mt-5 space-y-5">
                   <div>
                     <span aria-hidden="true" className="block text-sm font-medium text-[#E4E4E7] mb-1.5">Your Rating</span>

@@ -1,6 +1,7 @@
 import { X } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { useAuth, type AuthMode } from '../context/AuthContext.tsx';
+import { ConfirmEmailPrompt } from './ConfirmEmailPrompt.tsx';
 import { Modal } from './Modal.tsx';
 
 const INPUT_CLASS = 'w-full min-h-[44px] px-3.5 py-2.5 text-base sm:text-sm bg-[#0B0D11] border border-white/15 rounded-lg text-white placeholder:text-[#8B8B95] focus:outline-none focus:border-[#E5A00D]';
@@ -32,7 +33,7 @@ function GoogleLogo() {
 
 /** Mounted only while open, so passwords and errors never linger. */
 export default function AuthDialog() {
-  const { authMode, setAuthMode, closeAuthModal, login, signup, loginWithGoogle, resetPassword } = useAuth();
+  const { authMode, unconfirmed, setAuthMode, closeAuthModal, login, signup, loginWithGoogle, resetPassword } = useAuth();
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -85,7 +86,7 @@ export default function AuthDialog() {
         <div>
           <p className="text-xs uppercase tracking-widest text-[#A1A1AA] font-medium">Member Account</p>
           <h2 id="auth-modal-title" className="font-display text-2xl font-semibold text-white mt-1">
-            {TITLES[authMode]}
+            {unconfirmed ? 'Confirm your email' : TITLES[authMode]}
           </h2>
         </div>
         <button
@@ -98,7 +99,9 @@ export default function AuthDialog() {
         </button>
       </div>
 
-      {resetSentTo ? (
+      {unconfirmed ? (
+        <ConfirmEmailPrompt email={unconfirmed.email} link={unconfirmed.link} />
+      ) : resetSentTo ? (
         <p role="status" className="mt-6 text-sm text-[#E4E4E7] leading-relaxed break-words">
           If <strong className="text-white">{resetSentTo}</strong> has an account, a link to choose a new password is on
           its way. It can take a few minutes, and may land in your spam folder.
@@ -229,7 +232,7 @@ export default function AuthDialog() {
       )}
 
       <div className="mt-4 pt-3 border-t border-white/10 flex flex-wrap items-center justify-between gap-x-4 text-sm text-[#A1A1AA]">
-        {authMode === 'reset' ? (
+        {unconfirmed || authMode === 'reset' ? (
           <button type="button" onClick={() => switchMode('login')} className={LINK_CLASS}>Back to sign in</button>
         ) : (
           <>

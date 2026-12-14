@@ -12,7 +12,7 @@ export interface VerifiedIdentity {
   /** When they last proved who they are, in seconds. Refreshing a token does not change it. */
   authTime?: number;
   /** The person opened a link sent to this address, or signs in with Google. */
-  emailVerified?: boolean;
+  emailVerified: boolean;
 }
 
 export type IdTokenVerifier = (idToken: string) => Promise<VerifiedIdentity>;
@@ -41,7 +41,8 @@ export interface AuthenticatedRequest extends Request {
   /** Firebase uid from the verified token; keys per-user data stored outside SQLite. */
   firebaseUid?: string;
   authTime?: number;
-  emailVerified?: boolean;
+  /** They have an account but haven't confirmed its email address, so they count as signed out. */
+  emailUnconfirmed?: boolean;
   /** Address from the token, which can be newer than the one saved with the user. */
   email?: string;
 }
@@ -85,11 +86,16 @@ export function attachAuthUser(db: DatabaseSync | null, verify: IdTokenVerifier)
       return;
     }
 
+    if (!identity.emailVerified) {
+      authReq.emailUnconfirmed = true;
+      next();
+      return;
+    }
+
     try {
       authReq.user = resolveUser(identity);
       authReq.firebaseUid = identity.uid;
       authReq.authTime = identity.authTime;
-      authReq.emailVerified = identity.emailVerified;
       authReq.email = identity.email.toLowerCase();
     } catch (err) {
       if (err instanceof AccountConflictError) {
@@ -108,6 +114,10 @@ export function attachAuthUser(db: DatabaseSync | null, verify: IdTokenVerifier)
 
 export function requireAuth(req: Request, res: Response, next: NextFunction) {
   const authReq = req as AuthenticatedRequest;
+  if (authReq.emailUnconfirmed) {
+    res.status(403).json({ error: 'Please confirm your email address, then sign in.', code: 'EMAIL_NOT_CONFIRMED' });
+    return;
+  }
   if (!authReq.user) {
     res.status(401).json({ error: 'Authentication required. Please sign in to continue.' });
     return;

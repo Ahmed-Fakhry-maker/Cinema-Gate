@@ -52,11 +52,15 @@ async function open(page: Page, path = '/') {
   await page.goto(path);
 }
 
-async function signIn(page: Page) {
+async function fillSignIn(page: Page) {
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('Email Address').fill('someone@example.com');
   await dialog.getByLabel('Password', { exact: true }).fill('not-a-real-password');
   await dialog.getByRole('button', { name: 'Sign In', exact: true }).click();
+}
+
+async function signIn(page: Page) {
+  await fillSignIn(page);
   await expect(page.getByRole('button', { name: 'Account: Test Person' })).toBeVisible();
 }
 
@@ -123,21 +127,33 @@ test('a review can be written and deleted', async ({ page }) => {
   await expect(page.getByRole('article')).toHaveCount(0);
 });
 
-test('reviews wait until the email address is confirmed', async ({ page, account, outside }) => {
+test('signing in waits until the email address is confirmed', async ({ page, account, outside }) => {
   account.confirmed = false;
   await open(page, `/films/${test.info().project.name === 'phone' ? 30 : 31}`);
   await page.getByRole('main').getByRole('button', { name: 'Sign In' }).click();
-  await signIn(page);
-  await expect(page.getByRole('heading', { name: 'Confirm your email first' })).toBeVisible();
-  await expect(page.getByLabel('Written Review')).toHaveCount(0);
-  await page.getByRole('button', { name: 'Send a New Link' }).click();
-  await expect(page.getByText('Link sent.')).toBeVisible();
+  const dialog = page.getByRole('dialog');
+  await fillSignIn(page);
+  await expect(dialog.getByRole('heading', { name: 'Confirm your email' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Account: / })).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Send a New Link' }).click();
+  await expect(dialog.getByText('Link sent.')).toBeVisible();
   expect(outside.some((url) => url.includes('accounts:sendOobCode'))).toBe(true);
-  await page.getByRole('button', { name: 'I’ve Confirmed' }).click();
-  await expect(page.getByText('Your address isn’t confirmed yet.')).toBeVisible();
+  await dialog.getByRole('button', { name: 'I’ve Confirmed' }).click();
+  await expect(dialog.getByText('Your address isn’t confirmed yet.')).toBeVisible();
 
+  // Neither closing the dialog nor reloading gets them in.
+  await dialog.getByRole('button', { name: 'Close sign in dialog' }).click();
+  await page.reload();
+  await expect(page.getByRole('banner').getByRole('button', { name: 'Sign In' })).toBeVisible();
+  await expect(page.getByLabel('Written Review')).toHaveCount(0);
+
+  await page.getByRole('main').getByRole('button', { name: 'Sign In' }).click();
+  await fillSignIn(page);
+  await expect(dialog.getByRole('heading', { name: 'Confirm your email' })).toBeVisible();
   account.confirmed = true;
-  await page.getByRole('button', { name: 'I’ve Confirmed' }).click();
+  await dialog.getByRole('button', { name: 'I’ve Confirmed' }).click();
+  await expect(page.getByRole('button', { name: 'Account: Test Person' })).toBeVisible();
+  await expect(dialog).toHaveCount(0);
   await page.getByRole('radio', { name: '4 stars' }).check();
   await page.getByLabel('Written Review').fill('Confirmed and happy.');
   await page.getByRole('button', { name: 'Publish Review' }).click();
@@ -145,7 +161,7 @@ test('reviews wait until the email address is confirmed', async ({ page, account
 });
 
 for (const emailFails of [false, true]) {
-  test(`signing up says when the confirmation email ${emailFails ? 'could not be' : 'was'} sent`, async ({ page, account, outside }) => {
+  test(`signing up waits for confirmation when the email ${emailFails ? 'could not be' : 'was'} sent`, async ({ page, account, outside }) => {
     account.confirmed = false;
     account.emailFails = emailFails;
     await open(page, '/films/32');
@@ -155,9 +171,15 @@ for (const emailFails of [false, true]) {
     await dialog.getByLabel('Email Address').fill('someone@example.com');
     await dialog.getByLabel('Password', { exact: true }).fill('not-a-real-password');
     await dialog.getByRole('button', { name: 'Create Account', exact: true }).click();
-    await expect(page.getByText(emailFails ? 'we couldn’t send the confirmation email' : 'We sent a link to someone@example.com')).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Confirm your email first' })).toBeVisible();
+    await expect(dialog.getByRole('heading', { name: 'Confirm your email' })).toBeVisible();
+    await expect(dialog.getByText(emailFails ? 'we couldn’t send the email' : 'We sent a link to')).toBeVisible();
     expect(outside.some((url) => url.includes('accounts:sendOobCode'))).toBe(true);
+    await expect(page.getByRole('button', { name: /^Account: / })).toHaveCount(0);
+
+    // Opening the link leads back to the site, which then signs them in.
+    account.confirmed = true;
+    await page.reload();
+    await expect(page.getByRole('button', { name: 'Account: Test Person' })).toBeVisible();
   });
 }
 

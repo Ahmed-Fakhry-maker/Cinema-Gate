@@ -59,7 +59,7 @@ async function withApp(
   const db = createDatabase(':memory:');
   const server = createApp(db, {
     tmdbClient,
-    verifyIdToken: async (uid) => ({ uid, email: `${uid}@cinemagate.example`, name: uid }),
+    verifyIdToken: async (uid) => ({ uid, email: `${uid}@cinemagate.example`, name: uid, emailVerified: true }),
     optionalReads: { timeoutMs: 100, pauseMs: 60 },
     ...options,
   }).listen(0, '127.0.0.1');
@@ -139,7 +139,7 @@ test('reviews load in pages without gaps or repeats, with totals for every revie
   const db = createDatabase(':memory:');
   const server = createApp(db, {
     tmdbClient,
-    verifyIdToken: async (uid) => ({ uid, email: `${uid}@cinemagate.example`, name: uid }),
+    verifyIdToken: async (uid) => ({ uid, email: `${uid}@cinemagate.example`, name: uid, emailVerified: true }),
     watchlistStore: createMemoryWatchlistStore(),
   }).listen(0, '127.0.0.1');
   try {

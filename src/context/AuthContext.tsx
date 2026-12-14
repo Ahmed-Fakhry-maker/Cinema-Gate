@@ -21,11 +21,17 @@ import { useToast } from './ToastContext.tsx';
 
 export type AuthMode = 'login' | 'signup' | 'reset';
 
+interface Unconfirmed {
+  email: string;
+  /** What happened to the email at sign-up; signing in doesn't send one. */
+  link: 'sent' | 'failed' | null;
+}
+
 interface AuthContextValue {
   user: User | null;
   loading: boolean;
-  /** Whether they have shown the email address is theirs. Reviews need this; Google accounts always have it. */
-  emailConfirmed: boolean;
+  /** Set while the dialog waits for someone to confirm their address. Until then they are not signed in. */
+  unconfirmed: Unconfirmed | null;
   authModalOpen: boolean;
   authMode: AuthMode;
   openAuthModal: (mode?: AuthMode, onSuccess?: () => void) => void;
@@ -38,9 +44,9 @@ interface AuthContextValue {
   logout: () => Promise<void>;
   /** Emails a link to choose a new password. Never reveals whether the address has an account. */
   resetPassword: (email: string) => Promise<void>;
-  /** Emails a link that confirms the signed-in person's address and leads back to this page. */
+  /** Emails a link that confirms the waiting person's address and leads back to this page. */
   sendConfirmationEmail: () => Promise<void>;
-  /** Asks Firebase whether the link has been opened since. */
+  /** Asks Firebase whether the link has been opened since, and if so finishes signing in. */
   checkEmailConfirmed: () => Promise<boolean>;
   /** Confirms who is asking, with their password or (without one) a Google window, then deletes everything. */
   deleteAccount: (password?: string) => Promise<void>;
@@ -97,9 +103,9 @@ async function refreshConfirmation(): Promise<boolean> {
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
-  const [emailConfirmed, setEmailConfirmed] = useState(false);
+  const [unconfirmed, setUnconfirmed] = useState<Unconfirmed | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
-  const [authMode, setAuthMode] = useState<AuthMode>('login');
+  const [authMode, setMode] = useState<AuthMode>('login');
   // What to finish once the visitor signs in. Closing the dialog cancels it, even mid-request.
   const pendingCallback = useRef<(() => void) | null>(null);
   const showToast = useToast();
@@ -111,12 +117,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // and the old one must not undo it.
   const latestAttempt = useRef(0);
 
+  /** Resolves to false, leaving them signed out here, if their email address isn't confirmed. */
   const syncUser = useCallback(async () => {
+    if (!(await refreshConfirmation())) {
+      setUser(null);
+      return false;
+    }
     const { user: confirmed } = await api.getMe();
     // Firebase accepted the sign-in but our server did not.
     if (!confirmed) throw new Error('We couldn’t confirm your sign-in. Please try again.');
-    setEmailConfirmed(await refreshConfirmation());
     setUser(confirmed);
+    return true;
+  }, []);
+
+  const closeAndFinish = useCallback(() => {
+    setAuthModalOpen(false);
+    setUnconfirmed(null);
+    const finish = pendingCallback.current;
+    pendingCallback.current = null;
+    finish?.();
+  }, []);
+
+  const setAuthMode = useCallback((mode: AuthMode) => {
+    setMode(mode);
+    setUnconfirmed(null);
   }, []);
 
   useEffect(() => {
@@ -137,12 +161,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [syncUser, showToast]);
 
   const finishAuth = useCallback(
-    async (authenticate: () => Promise<void>) => {
+    async (authenticate: () => Promise<Unconfirmed['link'] | void>) => {
       const attempt = ++latestAttempt.current;
       authInFlight.current = true;
       try {
-        await authenticate();
-        await syncUser();
+        const link = await authenticate();
+        if (!(await syncUser())) {
+          // Firebase stays signed in, which sending another link needs. Nothing else treats them as signed in.
+          if (attempt === latestAttempt.current) {
+            setUnconfirmed({ email: firebaseAuth.currentUser?.email ?? '', link: link ?? null });
+          }
+          return;
+        }
       } catch (err) {
         if (attempt === latestAttempt.current) {
           await signOut(firebaseAuth).catch(() => undefined);
@@ -152,12 +182,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       } finally {
         if (attempt === latestAttempt.current) authInFlight.current = false;
       }
-      setAuthModalOpen(false);
-      const finish = pendingCallback.current;
-      pendingCallback.current = null;
-      finish?.();
+      closeAndFinish();
     },
-    [syncUser],
+    [syncUser, closeAndFinish],
   );
 
   const openAuthModal = useCallback((mode: AuthMode = 'login', onSuccess?: () => void) => {
@@ -165,10 +192,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     pendingCallback.current = onSuccess ?? null;
     setAuthModalOpen(true);
     void preloadGoogleSignIn();
-  }, []);
+  }, [setAuthMode]);
 
   const closeAuthModal = useCallback(() => {
     setAuthModalOpen(false);
+    setUnconfirmed(null);
     pendingCallback.current = null;
   }, []);
 
@@ -187,13 +215,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!account) return false;
     try {
       await account.reload();
-      const confirmed = await refreshConfirmation();
-      setEmailConfirmed(confirmed);
-      return confirmed;
+      if (!(await syncUser())) return false;
     } catch (err) {
       throw friendlyAuthError(err);
     }
-  }, []);
+    closeAndFinish();
+    showToast('Thanks, your email is confirmed. You’re signed in.');
+    return true;
+  }, [syncUser, closeAndFinish, showToast]);
 
   const login = useCallback(
     (email: string, password: string) =>
@@ -212,6 +241,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           created = true;
           await updateProfile(cred.user, { displayName: name.trim() });
           await cred.user.getIdToken(true); // refresh so the token carries the new name
+          // Not worth failing the sign-up: the next step can send another.
+          return sendConfirmationEmail().then(() => 'sent' as const, () => 'failed' as const);
         });
       } catch (err) {
         if (!created) throw err;
@@ -219,13 +250,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setAuthMode('login');
         throw new Error('Your account was created, but signing in didn’t finish. Please sign in.');
       }
-      // Not worth failing the sign-up: the review form can send another, so say where.
-      await sendConfirmationEmail().then(
-        () => showToast(`Welcome! We sent a link to ${email.trim()} to confirm your address.`),
-        () => showToast('Your account is ready, but we couldn’t send the confirmation email. To get a new link, open any film and go to Write a Review.', { tone: 'error' }),
-      );
     },
-    [finishAuth, sendConfirmationEmail, showToast],
+    [finishAuth, sendConfirmationEmail, setAuthMode],
   );
 
   const loginWithGoogle = useCallback(
@@ -284,7 +310,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       value={{
         user,
         loading,
-        emailConfirmed,
+        unconfirmed,
         authModalOpen,
         authMode,
         openAuthModal,
