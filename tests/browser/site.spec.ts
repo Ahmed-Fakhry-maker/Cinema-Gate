@@ -5,7 +5,7 @@ const PIXEL = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQ
 const json = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url');
 
 /** Keeps every test offline, plays the part of Firebase, and fails on errors a visitor's browser would log. */
-const test = base.extend<{ outside: string[]; account: { confirmed: boolean; uid?: string; email?: string }; site: void }>({
+const test = base.extend<{ outside: string[]; account: { confirmed: boolean; emailFails?: boolean; uid?: string; email?: string }; site: void }>({
   outside: async ({}, use) => { await use([]); },
   account: async ({}, use) => { await use({ confirmed: true }); },
   site: [async ({ page, outside, account }, use, info) => {
@@ -25,8 +25,13 @@ const test = base.extend<{ outside: string[]; account: { confirmed: boolean; uid
       if (url.startsWith('https://securetoken.googleapis.com/')) {
         return route.fulfill({ json: { access_token: idToken, id_token: idToken, refresh_token: 'r', expires_in: '3600', token_type: 'Bearer', user_id: uid } });
       }
-      if (url.includes('accounts:sendOobCode')) return route.fulfill({ json: { email } });
-      if (url.includes('accounts:signInWithPassword')) {
+      if (url.includes('accounts:sendOobCode')) {
+        return account.emailFails
+          ? route.fulfill({ status: 400, json: { error: { code: 400, message: 'TOO_MANY_ATTEMPTS_TRY_LATER' } } })
+          : route.fulfill({ json: { email } });
+      }
+      if (url.includes('accounts:update')) return route.fulfill({ json: { localId: uid, email, displayName: 'Test Person' } });
+      if (url.includes('accounts:signInWithPassword') || url.includes('accounts:signUp')) {
         return route.fulfill({ json: { localId: uid, email, displayName: 'Test Person', idToken, refreshToken: 'r', expiresIn: '3600' } });
       }
       if (url.includes('accounts:lookup')) {
@@ -138,6 +143,23 @@ test('reviews wait until the email address is confirmed', async ({ page, account
   await page.getByRole('button', { name: 'Publish Review' }).click();
   await expect(page.getByRole('article').getByText('Confirmed and happy.')).toBeVisible();
 });
+
+for (const emailFails of [false, true]) {
+  test(`signing up says when the confirmation email ${emailFails ? 'could not be' : 'was'} sent`, async ({ page, account, outside }) => {
+    account.confirmed = false;
+    account.emailFails = emailFails;
+    await open(page, '/films/32');
+    await page.getByRole('main').getByRole('button', { name: 'Create Account' }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByLabel('Name').fill('Test Person');
+    await dialog.getByLabel('Email Address').fill('someone@example.com');
+    await dialog.getByLabel('Password', { exact: true }).fill('not-a-real-password');
+    await dialog.getByRole('button', { name: 'Create Account', exact: true }).click();
+    await expect(page.getByText(emailFails ? 'we couldn’t send the confirmation email' : 'We sent a link to someone@example.com')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Confirm your email first' })).toBeVisible();
+    expect(outside.some((url) => url.includes('accounts:sendOobCode'))).toBe(true);
+  });
+}
 
 test('a reported review reaches the moderator, who can remove it', async ({ page, account }) => {
   const phone = test.info().project.name === 'phone';

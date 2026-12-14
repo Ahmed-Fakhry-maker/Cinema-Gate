@@ -44,8 +44,8 @@ export function ConfirmEmailPrompt({ email }: { email: string }) {
     <div className="mt-5">
       <h3 className="text-sm font-semibold text-white">Confirm your email first</h3>
       <p className="mt-1.5 text-sm text-[#A1A1AA] leading-relaxed break-words">
-        This keeps out fake reviews. Open the confirmation link sent to <strong className="text-white">{email}</strong>,
-        then come back here. If you can’t find it, send a new one.
+        This keeps out fake reviews. Open the link in our confirmation email to <strong className="text-white">{email}</strong>,
+        then come back here. If it hasn’t arrived, check your spam folder or send a new link.
       </p>
       {message && (
         <p role="status" className={`mt-4 text-sm px-3.5 py-2.5 rounded-lg border ${

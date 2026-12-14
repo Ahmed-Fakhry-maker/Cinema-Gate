@@ -219,10 +219,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setAuthMode('login');
         throw new Error('Your account was created, but signing in didn’t finish. Please sign in.');
       }
-      // Not worth failing the sign-up: the review form can send another.
+      // Not worth failing the sign-up: the review form can send another, so say where.
       await sendConfirmationEmail().then(
         () => showToast(`Welcome! We sent a link to ${email.trim()} to confirm your address.`),
-        () => undefined,
+        () => showToast('Your account is ready, but we couldn’t send the confirmation email. To get a new link, open any film and go to Write a Review.', { tone: 'error' }),
       );
     },
     [finishAuth, sendConfirmationEmail, showToast],
