@@ -24,6 +24,24 @@ if (import.meta.env.DEV && import.meta.env.VITE_AUTH_EMULATOR_URL) {
   connectAuthEmulator(firebaseAuth, import.meta.env.VITE_AUTH_EMULATOR_URL, { disableWarnings: true });
 }
 
+/**
+ * Loads Firebase's Google sign-in script and frame ahead of time. Otherwise the first click waits for
+ * them, and on a slow connection the browser then blocks the window because the click is too old.
+ */
+export async function preloadGoogleSignIn(): Promise<void> {
+  // Firebase does this itself on phones but offers no public way to ask for it, hence the optional calls:
+  // if an update renames these, sign-in still works and only loses the head start.
+  const auth = firebaseAuth as unknown as {
+    _popupRedirectResolver?: { _initialize?: (auth: unknown) => Promise<unknown> } | null;
+  };
+  try {
+    await firebaseAuth.authStateReady();
+    await auth._popupRedirectResolver?._initialize?.(firebaseAuth);
+  } catch {
+    // The click tries again and reports any failure.
+  }
+}
+
 let analytics: ReturnType<typeof getAnalytics> | null = null;
 if (typeof window !== 'undefined') {
   try {

@@ -10,7 +10,7 @@ import {
 } from 'firebase/auth';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { api } from '../lib/api.ts';
-import { firebaseAuth } from '../lib/firebase.ts';
+import { firebaseAuth, preloadGoogleSignIn } from '../lib/firebase.ts';
 import type { User } from '../types/cinema.ts';
 import { useToast } from './ToastContext.tsx';
 
@@ -39,6 +39,8 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 const WRONG_PASSWORD = 'Invalid email or password. If you’ve signed in with Google before, use Continue with Google.';
 const GOOGLE_CLOSED = 'The Google window closed before you finished signing in. Please try again.';
 
+const GOOGLE_SLOW = 'Google took too long to load. Please try again.';
+
 const FIREBASE_ERRORS: Record<string, string> = {
   'auth/invalid-credential': WRONG_PASSWORD,
   'auth/wrong-password': WRONG_PASSWORD,
@@ -49,7 +51,7 @@ const FIREBASE_ERRORS: Record<string, string> = {
   'auth/too-many-requests': 'Too many attempts. Please wait a few minutes and try again.',
   'auth/popup-closed-by-user': GOOGLE_CLOSED,
   'auth/cancelled-popup-request': GOOGLE_CLOSED,
-  'auth/popup-blocked': 'Your browser blocked the Google window. Allow pop-ups for this site, then try again.',
+  'auth/popup-blocked': 'Your browser blocked the Google window. Allow pop-ups for this site, or open it in a regular browser tab, then try again.',
   'auth/account-exists-with-different-credential': 'You already have an account with this email. Sign in with your password.',
   'auth/operation-not-allowed': 'This way of signing in isn’t available right now. Please try another.',
   'auth/unauthorized-domain': 'This way of signing in isn’t available right now. Please try another.',
@@ -60,6 +62,8 @@ const FIREBASE_ERRORS: Record<string, string> = {
 function friendlyAuthError(err: unknown): Error {
   const code = (err as { code?: unknown } | null)?.code;
   if (typeof code === 'string') {
+    // Browsers also block a window that opens too long after the click. Pop-up settings aren't at fault then.
+    if (code === 'auth/popup-blocked' && navigator.userActivation?.isActive === false) return new Error(GOOGLE_SLOW);
     if (FIREBASE_ERRORS[code]) return new Error(FIREBASE_ERRORS[code]);
     // Other Firebase messages are written for developers.
     if (code.startsWith('auth/')) return new Error('Something went wrong. Please try again in a moment.');
@@ -135,6 +139,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setAuthMode(mode);
     pendingCallback.current = onSuccess ?? null;
     setAuthModalOpen(true);
+    void preloadGoogleSignIn();
   }, []);
 
   const closeAuthModal = useCallback(() => {
