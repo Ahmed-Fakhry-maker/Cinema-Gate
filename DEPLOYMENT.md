@@ -45,8 +45,8 @@ backup destination or a custom domain.
 4. Provision the service and disk. The build installs locked dependencies, checks
    types, runs tests, and builds the frontend. Startup refuses a missing frontend
    build or placeholder TMDB key.
-5. In Firebase Console for `cinema-gate-a0d5f`, confirm Email/Password sign-in is
-   enabled. Add the resulting Render hostname under Authentication > Settings >
+5. In Firebase Console for `cinema-gate-a0d5f`, confirm Email/Password and Google
+   sign-in are enabled. Add the resulting Render hostname under Authentication > Settings >
    Authorized domains. Add a custom hostname there too if one is configured later.
 6. Verify the checks below before sharing the public URL.
 

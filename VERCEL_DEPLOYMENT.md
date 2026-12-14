@@ -6,7 +6,8 @@ Express function in `api/index.ts`, before the frontend fallback.
 Use Node.js 24 and set `TMDB_API_KEY` for the Production and Preview environments
 in Vercel, then redeploy. Never prefix the server-side key with `VITE_`.
 For sign-in, set `FIREBASE_PROJECT_ID=cinema-gate-a0d5f` and authorize the
-deployment hostname in Firebase Authentication.
+deployment hostname in Firebase Authentication. Enable the Email/Password and
+Google providers there.
 
 Verify `/api/health` returns 200 and `/api/films?sort=popular` returns film JSON.
 A missing TMDB key produces JSON 503 with `TMDB_KEY_MISSING`.

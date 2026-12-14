@@ -82,7 +82,11 @@ test('Vercel entry point serves API routes without filesystem storage', async ()
     assert.deepEqual(config.rewrites[0], { source: '/api/:path*', destination: '/api' });
     assert.equal(config.outputDirectory, 'dist');
     const pageHeaders = new Map(config.headers[0].headers.map((header: { key: string; value: string }) => [header.key, header.value]));
-    assert.match(String(pageHeaders.get('Content-Security-Policy')), /frame-ancestors 'none'/);
+    const csp = String(pageHeaders.get('Content-Security-Policy'));
+    assert.match(csp, /frame-ancestors 'none'/);
+    // Google sign-in needs its script and Firebase's frame.
+    assert.match(csp, /script-src [^;]*https:\/\/apis\.google\.com/);
+    assert.match(csp, /frame-src [^;]*https:\/\/cinema-gate-a0d5f\.firebaseapp\.com/);
   } finally {
     server.closeAllConnections();
     await new Promise<void>((resolve, reject) => server.close((err) => err ? reject(err) : resolve()));

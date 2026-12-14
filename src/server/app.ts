@@ -153,16 +153,18 @@ export function createApp(
   // CSP is production-only: the Vite dev server relies on inline scripts and HMR websockets.
   app.use(
     helmet({
+      // The stricter default cuts the page off from the Google sign-in window.
+      crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' },
       contentSecurityPolicy:
         process.env.NODE_ENV === 'production'
           ? {
               directives: {
                 defaultSrc: ["'self'"],
-                scriptSrc: ["'self'"],
+                scriptSrc: ["'self'", 'https://apis.google.com'],
                 styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
                 fontSrc: ['https://fonts.gstatic.com'],
                 imgSrc: ["'self'", 'data:', 'https://image.tmdb.org'],
-                frameSrc: ['https://www.youtube-nocookie.com'],
+                frameSrc: ['https://www.youtube-nocookie.com', 'https://cinema-gate-a0d5f.firebaseapp.com'],
                 connectSrc: ["'self'", 'https://identitytoolkit.googleapis.com', 'https://securetoken.googleapis.com'],
               },
             }

@@ -1,8 +1,10 @@
 import {
+  GoogleAuthProvider,
   createUserWithEmailAndPassword,
   onAuthStateChanged,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
+  signInWithPopup,
   signOut,
   updateProfile,
 } from 'firebase/auth';
@@ -24,6 +26,8 @@ interface AuthContextValue {
   setAuthMode: (mode: AuthMode) => void;
   login: (email: string, password: string) => Promise<void>;
   signup: (name: string, email: string, password: string) => Promise<void>;
+  /** Signs in, or creates an account, in a Google window. */
+  loginWithGoogle: () => Promise<void>;
   logout: () => Promise<void>;
   /** Emails a link to choose a new password. Never reveals whether the address has an account. */
   resetPassword: (email: string) => Promise<void>;
@@ -31,14 +35,25 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+// Firebase drops an unconfirmed password once its owner signs in with Google, so point to that too.
+const WRONG_PASSWORD = 'Invalid email or password. If you’ve signed in with Google before, use Continue with Google.';
+const GOOGLE_CLOSED = 'The Google window closed before you finished signing in. Please try again.';
+
 const FIREBASE_ERRORS: Record<string, string> = {
-  'auth/invalid-credential': 'Invalid email or password.',
-  'auth/wrong-password': 'Invalid email or password.',
-  'auth/user-not-found': 'Invalid email or password.',
+  'auth/invalid-credential': WRONG_PASSWORD,
+  'auth/wrong-password': WRONG_PASSWORD,
+  'auth/user-not-found': WRONG_PASSWORD,
   'auth/email-already-in-use': 'An account with this email already exists.',
   'auth/weak-password': 'Password must be at least 6 characters.',
   'auth/invalid-email': 'Please enter a valid email address.',
   'auth/too-many-requests': 'Too many attempts. Please wait a few minutes and try again.',
+  'auth/popup-closed-by-user': GOOGLE_CLOSED,
+  'auth/cancelled-popup-request': GOOGLE_CLOSED,
+  'auth/popup-blocked': 'Your browser blocked the Google window. Allow pop-ups for this site, then try again.',
+  'auth/account-exists-with-different-credential': 'You already have an account with this email. Sign in with your password.',
+  'auth/operation-not-allowed': 'This way of signing in isn’t available right now. Please try another.',
+  'auth/unauthorized-domain': 'This way of signing in isn’t available right now. Please try another.',
+  'auth/user-disabled': 'This account has been disabled.',
   'auth/network-request-failed': 'Network error. Check your connection and try again.',
 };
 
@@ -64,6 +79,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // While a login/signup is in flight it syncs the user itself, so the listener must not race it
   // (a signup would otherwise provision the account before the display name is set).
   const authInFlight = useRef(false);
+  // Firebase reports a closed Google window seconds late. By then a newer sign-in may have succeeded,
+  // and the old one must not undo it.
+  const latestAttempt = useRef(0);
 
   const syncUser = useCallback(async () => {
     const { user: confirmed } = await api.getMe();
@@ -91,16 +109,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const finishAuth = useCallback(
     async (authenticate: () => Promise<void>) => {
+      const attempt = ++latestAttempt.current;
       authInFlight.current = true;
       try {
         await authenticate();
         await syncUser();
       } catch (err) {
-        await signOut(firebaseAuth).catch(() => undefined);
-        setUser(null);
+        if (attempt === latestAttempt.current) {
+          await signOut(firebaseAuth).catch(() => undefined);
+          setUser(null);
+        }
         throw friendlyAuthError(err);
       } finally {
-        authInFlight.current = false;
+        if (attempt === latestAttempt.current) authInFlight.current = false;
       }
       setAuthModalOpen(false);
       const finish = pendingCallback.current;
@@ -149,6 +170,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [finishAuth],
   );
 
+  const loginWithGoogle = useCallback(
+    () =>
+      finishAuth(async () => {
+        const provider = new GoogleAuthProvider();
+        // Let people with several Google accounts pick one each time.
+        provider.setCustomParameters({ prompt: 'select_account' });
+        await signInWithPopup(firebaseAuth, provider);
+      }),
+    [finishAuth],
+  );
+
   const resetPassword = useCallback(async (email: string) => {
     try {
       await sendPasswordResetEmail(firebaseAuth, email.trim());
@@ -175,6 +207,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setAuthMode,
         login,
         signup,
+        loginWithGoogle,
         logout,
         resetPassword,
       }}

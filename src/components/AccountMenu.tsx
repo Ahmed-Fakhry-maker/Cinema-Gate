@@ -2,6 +2,7 @@ import { ChevronDown, KeyRound, LogOut } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext.tsx';
 import { useToast } from '../context/ToastContext.tsx';
+import { firebaseAuth } from '../lib/firebase.ts';
 import type { User } from '../types/cinema.ts';
 
 const ITEM_CLASS = 'w-full min-h-[44px] px-3 inline-flex items-center gap-2.5 rounded-lg text-sm text-[#E4E4E7] hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-[#E5A00D] transition-colors cursor-pointer';
@@ -13,6 +14,7 @@ export function AccountMenu({ user }: { user: User }) {
   const container = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const panelId = useId();
+  const hasPassword = firebaseAuth.currentUser?.providerData.some(({ providerId }) => providerId === 'password');
 
   useEffect(() => {
     if (!open) return;
@@ -72,10 +74,12 @@ export function AccountMenu({ user }: { user: User }) {
             <p className="text-sm font-semibold text-white truncate">{user.name}</p>
             <p className="mt-0.5 text-xs text-[#A1A1AA] truncate" title={user.email}>{user.email}</p>
           </div>
-          <button type="button" className={ITEM_CLASS} onClick={changePassword}>
-            <KeyRound className="w-4 h-4" aria-hidden="true" />
-            Change password
-          </button>
+          {hasPassword && (
+            <button type="button" className={ITEM_CLASS} onClick={changePassword}>
+              <KeyRound className="w-4 h-4" aria-hidden="true" />
+              Change password
+            </button>
+          )}
           <button type="button" className={ITEM_CLASS} onClick={signOut}>
             <LogOut className="w-4 h-4" aria-hidden="true" />
             Sign out
