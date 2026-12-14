@@ -11,6 +11,7 @@ export type Route =
   | { view: 'catalogue' }
   | { view: 'watchlist' }
   | { view: 'privacy' }
+  | { view: 'moderation' }
   | { view: 'film'; slug: string }
   | { view: 'not-found' };
 
@@ -19,6 +20,7 @@ export function parseRoute(pathname: string): Route {
   if (path === '/') return { view: 'catalogue' };
   if (path === '/watchlist') return { view: 'watchlist' };
   if (path === '/privacy') return { view: 'privacy' };
+  if (path === '/moderation') return { view: 'moderation' };
   const film = path.match(/^\/films\/([^/]+)$/);
   if (!film) return { view: 'not-found' };
   try {

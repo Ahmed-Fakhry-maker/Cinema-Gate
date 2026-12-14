@@ -65,6 +65,15 @@ export function initializeSchema(db: DatabaseSync): void {
       added_at TEXT NOT NULL DEFAULT (datetime('now')),
       PRIMARY KEY (user_id, film_id)
     );
+
+    CREATE TABLE IF NOT EXISTS review_reports (
+      review_id INTEGER NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      reason TEXT NOT NULL,
+      settled INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      PRIMARY KEY (review_id, user_id)
+    );
   `);
 
   // Users now authenticate through Firebase; link each row to its Firebase uid.

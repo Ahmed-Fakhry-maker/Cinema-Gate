@@ -42,6 +42,8 @@ export interface AuthenticatedRequest extends Request {
   firebaseUid?: string;
   authTime?: number;
   emailVerified?: boolean;
+  /** Address from the token, which can be newer than the one saved with the user. */
+  email?: string;
 }
 
 /** Thrown when a Firebase account's email already belongs to a different local account. */
@@ -88,6 +90,7 @@ export function attachAuthUser(db: DatabaseSync | null, verify: IdTokenVerifier)
       authReq.firebaseUid = identity.uid;
       authReq.authTime = identity.authTime;
       authReq.emailVerified = identity.emailVerified;
+      authReq.email = identity.email.toLowerCase();
     } catch (err) {
       if (err instanceof AccountConflictError) {
         res.status(409).json({

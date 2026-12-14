@@ -5,7 +5,7 @@ const PIXEL = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQ
 const json = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url');
 
 /** Keeps every test offline, plays the part of Firebase, and fails on errors a visitor's browser would log. */
-const test = base.extend<{ outside: string[]; account: { confirmed: boolean }; site: void }>({
+const test = base.extend<{ outside: string[]; account: { confirmed: boolean; uid?: string; email?: string }; site: void }>({
   outside: async ({}, use) => { await use([]); },
   account: async ({}, use) => { await use({ confirmed: true }); },
   site: [async ({ page, outside, account }, use, info) => {
@@ -14,12 +14,12 @@ const test = base.extend<{ outside: string[]; account: { confirmed: boolean }; s
     page.on('console', (message) => {
       if (/Content Security Policy/.test(message.text())) problems.push(message.text());
     });
-    const uid = `user-${info.testId}`;
-    const email = `${uid}@example.com`;
     await page.route(/^https:\/\//, async (route) => {
       const url = route.request().url();
       outside.push(url);
       if (url.startsWith('https://image.tmdb.org/')) return route.fulfill({ contentType: 'image/png', body: PIXEL });
+      const uid = account.uid ?? `user-${info.testId}`;
+      const email = account.email ?? `${uid}@example.com`;
       const now = Math.floor(Date.now() / 1000);
       const idToken = `${json({ alg: 'none' })}.${json({ sub: uid, email, name: 'Test Person', email_verified: account.confirmed, auth_time: now, iat: now, exp: now + 3600 })}.x`;
       if (url.startsWith('https://securetoken.googleapis.com/')) {
@@ -137,6 +137,50 @@ test('reviews wait until the email address is confirmed', async ({ page, account
   await page.getByLabel('Written Review').fill('Confirmed and happy.');
   await page.getByRole('button', { name: 'Publish Review' }).click();
   await expect(page.getByRole('article').getByText('Confirmed and happy.')).toBeVisible();
+});
+
+test('a reported review reaches the moderator, who can remove it', async ({ page, account }) => {
+  const phone = test.info().project.name === 'phone';
+  const film = `/films/${phone ? 40 : 41}`;
+  const words = `Rude words from ${phone ? 'a phone' : 'a computer'}.`;
+  const signOut = async () => {
+    await page.getByRole('button', { name: /^Account: / }).click();
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await expect(page.getByRole('banner').getByRole('button', { name: 'Sign In' })).toBeVisible();
+  };
+  await open(page, film);
+  await page.getByRole('main').getByRole('button', { name: 'Sign In' }).click();
+  await signIn(page);
+  await page.getByRole('radio', { name: '1 star', exact: true }).check();
+  await page.getByLabel('Written Review').fill(words);
+  await page.getByRole('button', { name: 'Publish Review' }).click();
+  await expect(page.getByRole('article').getByText(words)).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Report / })).toHaveCount(0);
+  await page.goto('/moderation');
+  await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible();
+  await page.goto(film);
+  await signOut();
+
+  // Reporting while signed out carries on after signing in, here as the moderator.
+  account.uid = 'moderator';
+  account.email = 'moderator@example.com';
+  await page.getByRole('button', { name: 'Report Test Person’s review' }).click();
+  await signIn(page);
+  await page.getByRole('dialog').getByRole('radio', { name: 'Abusive or hateful' }).check();
+  await page.getByRole('button', { name: 'Send Report' }).click();
+  await expect(page.getByText('Thanks. We’ll take a look at this review.')).toBeVisible();
+
+  await page.getByRole('button', { name: /^Account: / }).click();
+  await page.getByRole('link', { name: 'Reported reviews' }).click();
+  const item = page.getByRole('listitem').filter({ hasText: words });
+  await expect(item.getByText('Abusive or hateful')).toBeVisible();
+  await item.getByRole('button', { name: 'Remove' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Remove Review' }).click();
+  await expect(page.getByText('Review removed.')).toBeVisible();
+  await expect(item).toHaveCount(0);
+  await page.goto(film);
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  await expect(page.getByText(words)).toHaveCount(0);
 });
 
 test('an account can be deleted, along with its reviews', async ({ page, outside }) => {

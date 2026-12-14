@@ -39,6 +39,7 @@ function flakyStorage() {
     getSummaries: (ids) => { state.summaryReads++; return respond(new Map(ids.map((id) => [id, summary]))); },
     save: async () => { throw new Error('not used'); },
     remove: () => respond(summary),
+    removeByAuthor: () => respond(summary),
     removeAll: () => respond([]),
   };
   const memory = createMemoryWatchlistStore();

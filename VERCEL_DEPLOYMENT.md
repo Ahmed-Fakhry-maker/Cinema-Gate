@@ -3,6 +3,8 @@
 The Vite frontend is built to `dist`. `vercel.json` routes `/api/*` to the
 Express function in `api/index.ts`, before the frontend fallback.
 
+To moderate reported reviews, set `MODERATOR_EMAILS` (comma-separated) for Production and redeploy.
+
 Use Node.js 24 and set `TMDB_API_KEY` for the Production and Preview environments
 in Vercel, then redeploy. Never prefix the server-side key with `VITE_`.
 For sign-in, set `FIREBASE_PROJECT_ID=cinema-gate-a0d5f` and authorize the

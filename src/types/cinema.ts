@@ -2,6 +2,8 @@ export interface User {
   id: number | string;
   name: string;
   email: string;
+  /** May see and act on reported reviews. */
+  moderator?: boolean;
 }
 
 export interface GenreOption {
@@ -61,6 +63,23 @@ export interface FilmDetail extends FilmSummary {
   userReview: ReviewItem | null;
   /** Review storage did not respond, so the review fields above are empty rather than known. */
   reviewsUnavailable: boolean;
+}
+
+export const REPORT_REASONS = {
+  abuse: 'Abusive or hateful',
+  spam: 'Spam or advertising',
+  spoiler: 'Spoils the film',
+  other: 'Something else',
+} as const;
+export type ReportReason = keyof typeof REPORT_REASONS;
+
+/** A review people complained about. Who reported it is never shown. */
+export interface ReportedReview {
+  review: ReviewItem;
+  filmTitle: string;
+  filmSlug: string;
+  reasons: Partial<Record<ReportReason, number>>;
+  lastReportedAt: string;
 }
 
 /** Number of reviews for each star rating. */

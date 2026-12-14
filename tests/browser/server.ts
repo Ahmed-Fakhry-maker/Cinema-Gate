@@ -69,6 +69,7 @@ app.use(express.static(path.join(root, 'dist')));
 app.get(/^\/(?!api(\/|$))/, (_req, res) => res.sendFile(path.join(root, 'dist/index.html')));
 app.use(createApp(createDatabase(':memory:'), {
   tmdbClient,
+  moderatorEmails: ['moderator@example.com'],
   // The browser tests make their own unsigned tokens.
   verifyIdToken: async (token) => {
     const { sub, email, name, auth_time, email_verified } = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString()) as

@@ -28,6 +28,7 @@ export default function PrivacyView({ onOpenCookieSettings }: { onOpenCookieSett
           <li><strong className="text-white">Your account:</strong> your name and email address. Your password is handled by Google Firebase, and we never see it.</li>
           <li><strong className="text-white">Your watchlist:</strong> the films you saved and when. Only you can see it.</li>
           <li><strong className="text-white">Your reviews:</strong> your rating, your words, and the date. Anyone can read them, along with your name. Your email address is never shown.</li>
+          <li><strong className="text-white">Reports you send:</strong> which review you reported and why. We never tell its author who reported it.</li>
         </ul>
         <p>
           Your browser also remembers that you’re signed in and your answer about analytics.
@@ -61,7 +62,7 @@ export default function PrivacyView({ onOpenCookieSettings }: { onOpenCookieSett
       <Section title="Deleting your account">
         <p>
           Sign in, open the menu with your name, and choose <strong className="text-white">Delete account</strong>. Your
-          sign-in, watchlist, and reviews are removed right away. Google may keep backup copies for a limited time
+          sign-in, watchlist, reviews, and reports are removed right away. Google may keep backup copies for a limited time
           before they are erased too.
         </p>
       </Section>

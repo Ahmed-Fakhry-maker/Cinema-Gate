@@ -4,6 +4,7 @@ import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 import { createApp } from './app.ts';
 import { FIREBASE_PROJECT_ID } from './auth.ts';
 import { createDatabase } from './db.ts';
+import { createFirestoreReportStore } from './reports.ts';
 import { createFirestoreReviewStore } from './reviews.ts';
 import { createFirestoreWatchlistStore } from './watchlist.ts';
 import { createVercelFirestore } from './vercel-firestore.ts';
@@ -68,6 +69,7 @@ app.get('/api/health', (_req, res) => {
 });
 app.use(createApp(db, firestore ? {
   reviewStore: createFirestoreReviewStore(firestore),
+  reportStore: createFirestoreReportStore(firestore),
   watchlistStore: createFirestoreWatchlistStore(firestore),
 } : undefined));
 app.use('/api', (_req, res) => {

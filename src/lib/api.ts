@@ -1,5 +1,7 @@
 import { firebaseAuth } from './firebase.ts';
-import type { FilmChatResponse, FilmDetail, FilmRecommendation, FilmSummary, ReviewItem, User, WatchlistEntry } from '../types/cinema.ts';
+import type {
+  FilmChatResponse, FilmDetail, FilmRecommendation, FilmSummary, ReportedReview, ReportReason, ReviewItem, User, WatchlistEntry,
+} from '../types/cinema.ts';
 
 export class ApiError extends Error {
   status: number;
@@ -86,6 +88,19 @@ export const api = {
         method: 'DELETE',
       },
     ),
+
+  reportReview: (id: ReviewItem['id'], reason: ReportReason) =>
+    request<{ ok: boolean }>(`/api/reviews/${encodeURIComponent(id)}/report`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    }),
+
+  // For moderators only
+  getReports: () => request<{ reports: ReportedReview[] }>('/api/moderation/reports'),
+  keepReportedReview: (id: ReviewItem['id']) =>
+    request<{ ok: boolean }>(`/api/moderation/reviews/${encodeURIComponent(id)}/keep`, { method: 'POST' }),
+  removeReportedReview: (id: ReviewItem['id']) =>
+    request<{ ok: boolean }>(`/api/moderation/reviews/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
   getWatchlist: () => request<{ watchlist: WatchlistEntry[] }>('/api/watchlist'),
 

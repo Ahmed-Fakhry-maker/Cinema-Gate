@@ -21,6 +21,7 @@ const SEARCH_DELAY_MS = 350;
 const loadAuthDialog = () => import('./components/AuthDialog.tsx');
 const AuthDialog = lazy(loadAuthDialog);
 const WatchlistView = lazy(() => import('./components/WatchlistView.tsx'));
+const ModerationView = lazy(() => import('./components/ModerationView.tsx'));
 const PrivacyView = lazy(() => import('./components/PrivacyView.tsx'));
 const FilmChatbot = lazy(() => import('./components/FilmChatbot.tsx'));
 
@@ -144,8 +145,10 @@ function CinemaAppShell() {
     if (savedAnalyticsChoice() === 'accepted') void applyAnalyticsChoice('accepted');
   }, []);
 
+  const moderating = route.view === 'moderation' && user?.moderator;
   const pageTitle = route.view === 'watchlist' ? 'Your Watchlist'
     : route.view === 'privacy' ? 'Privacy'
+    : moderating ? 'Reported Reviews'
     : route.view === 'not-found' ? 'Page not found'
     : route.view === 'catalogue' ? catalogueTitle : '';
   useEffect(() => {
@@ -192,7 +195,7 @@ function CinemaAppShell() {
   let activeNav: ActiveRoute = 'catalogue';
   if (route.view === 'watchlist') activeNav = 'watchlist';
   else if (route.view === 'film') activeNav = 'film';
-  else if (route.view === 'not-found' || route.view === 'privacy') activeNav = 'none';
+  else if (route.view !== 'catalogue') activeNav = 'none';
   else if (sortBy === 'rating') activeNav = 'top-rated';
 
   return (
@@ -228,7 +231,11 @@ function CinemaAppShell() {
           />
         ) : route.view === 'privacy' ? (
           <PrivacyView onOpenCookieSettings={() => setAnalyticsBanner('reopened')} />
-        ) : route.view === 'not-found' ? (
+        ) : moderating ? (
+          <ModerationView onOpenFilm={openFilm} onReviewRemoved={handleFilmChanged} />
+        ) : route.view === 'moderation' && authLoading ? (
+          <div className="min-h-screen" aria-busy="true" />
+        ) : route.view === 'not-found' || route.view === 'moderation' ? (
           <NotFoundView onBrowse={() => navigate('/')} />
         ) : (
           <CatalogueView

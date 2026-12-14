@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { FieldPath, type Firestore } from 'firebase-admin/firestore';
+import { FieldPath, type DocumentReference, type Firestore } from 'firebase-admin/firestore';
 import type { RatingCounts, ReviewItem } from '../types/cinema.ts';
 
 export const REVIEW_PAGE_SIZE = 20;
@@ -8,7 +8,8 @@ export type RatingSummary = { averageRating: number | null; reviewCount: number 
 type RatingTotals = { sum: number; count: number };
 type FilmRating = { tmdbId: number; title: string; rating: number };
 type ReviewInput = FilmRating & { comment: string; authorName: string };
-type StoredReview = ReviewInput & { createdAt: string; updatedAt: string };
+/** `uid` is missing from reviews last saved before it was added, and never leaves the server. */
+export type StoredReview = ReviewInput & { createdAt: string; updatedAt: string; uid?: string };
 
 /** `nextCursor` is null on the last page. */
 export type ReviewPage = { reviews: ReviewItem[]; nextCursor: string | null };
@@ -25,6 +26,8 @@ export interface ReviewStore {
   getSummaries(tmdbIds: number[]): Promise<Map<number, RatingSummary>>;
   save(uid: string, input: ReviewInput): Promise<RatingSummary & { review: ReviewItem }>;
   remove(uid: string, tmdbId: number): Promise<RatingSummary | null>;
+  /** Deletes a review found by the author id it is shown with, for moderation. */
+  removeByAuthor(tmdbId: number, authorId: string): Promise<RatingSummary | null>;
   /** Deletes everything the user wrote. Safe to repeat if it stops halfway. Returns the films affected. */
   removeAll(uid: string): Promise<number[]>;
 }
@@ -51,11 +54,11 @@ export function countRatings(ratings: number[]): RatingCounts {
   return counts;
 }
 
-function authorKey(uid: string): string {
+export function authorKey(uid: string): string {
   return createHash('sha256').update(uid).digest('hex');
 }
 
-function toReview(id: string, data: StoredReview, isOwner: boolean): ReviewItem {
+export function toReview(id: string, data: StoredReview, isOwner: boolean): ReviewItem {
   return {
     id: `${data.tmdbId}:${id}`,
     filmId: data.tmdbId,
@@ -66,6 +69,11 @@ function toReview(id: string, data: StoredReview, isOwner: boolean): ReviewItem 
     author: { id, name: data.authorName },
     isOwner,
   };
+}
+
+/** Complaints about one review. Removed together with the review. */
+export function reportRef(db: Firestore, tmdbId: number, authorId: string): DocumentReference {
+  return db.collection('reports').doc(`${tmdbId}_${authorId}`);
 }
 
 export function createFirestoreReviewStore(db: Firestore): ReviewStore {
@@ -88,6 +96,26 @@ export function createFirestoreReviewStore(db: Firestore): ReviewStore {
         ? encodeCursor({ updatedAt: String(last.get('updatedAt')), id: last.id })
         : null,
     };
+  }
+
+  async function removeReview(tmdbId: number, authorId: string, uid?: string): Promise<RatingSummary | null> {
+    const film = filmRef(tmdbId);
+    const review = film.collection('reviews').doc(authorId);
+    return db.runTransaction(async (tx) => {
+      const [previous, summary] = await tx.getAll(review, film);
+      const old = previous.data() as StoredReview | undefined;
+      const owner = uid ?? old?.uid;
+      if (owner) tx.delete(ratedFilms(owner).doc(String(tmdbId)));
+      tx.delete(reportRef(db, tmdbId, authorId));
+      if (!old) return null;
+      const totals = summary.data() as RatingTotals;
+      const sum = totals.sum - old.rating;
+      const count = totals.count - 1;
+      tx.delete(review);
+      if (count) tx.set(film, { sum, count });
+      else tx.delete(film);
+      return summarizeRatings(sum, count);
+    });
   }
 
   const store: ReviewStore = {
@@ -146,7 +174,7 @@ export function createFirestoreReviewStore(db: Firestore): ReviewStore {
         const old = previous.data() as StoredReview | undefined;
         const totals = summary.data() as RatingTotals | undefined;
         const updatedAt = new Date().toISOString();
-        const data = { ...input, createdAt: old?.createdAt ?? updatedAt, updatedAt };
+        const data = { ...input, uid, createdAt: old?.createdAt ?? updatedAt, updatedAt };
         const sum = (totals?.sum ?? 0) - (old?.rating ?? 0) + input.rating;
         const count = (totals?.count ?? 0) + (old ? 0 : 1);
         tx.set(review, data);
@@ -155,24 +183,8 @@ export function createFirestoreReviewStore(db: Firestore): ReviewStore {
         return { ...summarizeRatings(sum, count), review: toReview(id, data, true) };
       });
     },
-    async remove(uid, tmdbId) {
-      const film = filmRef(tmdbId);
-      const review = film.collection('reviews').doc(authorKey(uid));
-      const signal = ratedFilms(uid).doc(String(tmdbId));
-      return db.runTransaction(async (tx) => {
-        const [previous, summary] = await tx.getAll(review, film);
-        const old = previous.data() as StoredReview | undefined;
-        if (!old) return null;
-        const totals = summary.data() as RatingTotals;
-        const sum = totals.sum - old.rating;
-        const count = totals.count - 1;
-        tx.delete(review);
-        tx.delete(signal);
-        if (count) tx.set(film, { sum, count });
-        else tx.delete(film);
-        return summarizeRatings(sum, count);
-      });
-    },
+    remove: (uid, tmdbId) => removeReview(tmdbId, authorKey(uid), uid),
+    removeByAuthor: (tmdbId, authorId) => removeReview(tmdbId, authorId),
     async removeAll(uid) {
       const tmdbIds = (await ratedFilms(uid).listDocuments()).map((doc) => Number(doc.id));
       // One transaction per film keeps its average right. A few at a time is gentle on Firestore.

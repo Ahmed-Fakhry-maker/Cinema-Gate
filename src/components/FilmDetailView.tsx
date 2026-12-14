@@ -1,15 +1,17 @@
-import { AlertCircle, ArrowLeft, Bookmark, Check, Star, Trash2 } from 'lucide-react';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { AlertCircle, ArrowLeft, Bookmark, Check, Flag, Star, Trash2 } from 'lucide-react';
+import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useAuth } from '../context/AuthContext.tsx';
 import { useToast } from '../context/ToastContext.tsx';
 import { api } from '../lib/api.ts';
 import { tmdbImage } from '../lib/images.ts';
-import type { FilmDetail } from '../types/cinema.ts';
+import type { FilmDetail, ReviewItem } from '../types/cinema.ts';
 import { ConfirmDialog } from './ConfirmDialog.tsx';
 import { ConfirmEmailPrompt } from './ConfirmEmailPrompt.tsx';
 import { FilmPoster } from './FilmPoster.tsx';
 import { FilmTrailer } from './FilmTrailer.tsx';
 import { StarRatingDisplay, StarRatingInput } from './StarRating.tsx';
+
+const ReportDialog = lazy(() => import('./ReportDialog.tsx'));
 
 interface FilmDetailViewProps {
   slug: string;
@@ -34,6 +36,7 @@ export default function FilmDetailView({ slug, backLabel, onBack, onFilmChanged 
   const showToast = useToast();
   const latestLoad = useRef(0);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [reporting, setReporting] = useState<ReviewItem | null>(null);
   const [film, setFilm] = useState<FilmDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -581,6 +584,20 @@ export default function FilmDetailView({ slug, backLabel, onBack, onFilmChanged 
                       <p className="mt-3 text-base text-[#E4E4E7] leading-relaxed max-w-prose whitespace-pre-line">
                         {review.comment}
                       </p>
+                      {!review.isOwner && (
+                        <button
+                          type="button"
+                          aria-label={`Report ${review.author.name}’s review`}
+                          onClick={() => {
+                            if (user) setReporting(review);
+                            else openAuthModal('login', () => setReporting(review));
+                          }}
+                          className="mt-1 min-h-[44px] inline-flex items-center gap-1.5 text-xs text-[#A1A1AA] hover:text-white transition-colors cursor-pointer"
+                        >
+                          <Flag className="w-3.5 h-3.5" aria-hidden="true" />
+                          Report
+                        </button>
+                      )}
                     </article>
                   ))}
                 </div>
@@ -602,6 +619,9 @@ export default function FilmDetailView({ slug, backLabel, onBack, onFilmChanged 
           )}
         </section>
       </div>
+      <Suspense fallback={null}>
+        {reporting && <ReportDialog review={reporting} onClose={() => setReporting(null)} />}
+      </Suspense>
       {confirmingDelete && (
         <ConfirmDialog
           title="Delete your review?"

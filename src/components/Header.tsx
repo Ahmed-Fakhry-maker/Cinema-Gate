@@ -111,7 +111,7 @@ export function Header({ activeRoute, animateLogo, onNavigate }: HeaderProps) {
         {/* Single primary action */}
         <div className="shrink-0">
           {user ? (
-            <AccountMenu user={user} />
+            <AccountMenu user={user} onNavigate={onNavigate} />
           ) : (
             <button
               type="button"

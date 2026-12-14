@@ -9,6 +9,7 @@ import { createApp } from '../src/server/app.ts';
 import type { IdTokenVerifier } from '../src/server/auth.ts';
 import { createDatabase } from '../src/server/db.ts';
 import { createFirestoreReviewStore } from '../src/server/reviews.ts';
+import { createFirestoreReportStore } from '../src/server/reports.ts';
 import { createFirestoreWatchlistStore, createMemoryWatchlistStore, migrateSqliteWatchlist } from '../src/server/watchlist.ts';
 import {
   createTmdbClient,
@@ -115,6 +116,8 @@ it('shares reviews, saves, and recommendations across fresh server instances', {
         verifyIdToken: fakeVerifier,
         watchlistStore: createFirestoreWatchlistStore(firestore),
         reviewStore: createFirestoreReviewStore(firestore),
+        reportStore: createFirestoreReportStore(firestore),
+        moderatorEmails: ['marcus@cinemagate.example'],
       }).listen(0, '127.0.0.1');
       servers.push(server);
       await once(server, 'listening');
@@ -163,12 +166,40 @@ it('shares reviews, saves, and recommendations across fresh server instances', {
     assert.equal(older.reviews[3].isOwner, true);
     assert.equal(older.nextCursor, null);
 
+    // Reports count once per person, reach only moderators, and go when the review does.
+    const reported = popular.reviews.find((review: { comment: string }) => review.comment === 'review 20');
+    const reportUrl = `/api/reviews/${encodeURIComponent(reported.id)}/report`;
+    const author = 'uid-reader-20|reader20@cinemagate.example|Reader 20';
+    assert.equal((await request(0, reportUrl, author, 'POST', { reason: 'spam' })).status, 400);
+    for (const [reporter, reason] of [[ELENA, 'spam'], [ELENA, 'abuse'], [MARCUS, 'spam'], [firstReader, 'abuse']]) {
+      assert.equal((await request(1, reportUrl, reporter, 'POST', { reason })).status, 201);
+    }
+    assert.equal((await request(0, '/api/moderation/reports', ELENA)).status, 403);
+    const waiting = (await (await request(2, '/api/moderation/reports', MARCUS)).json()).reports;
+    assert.equal(waiting.length, 1);
+    assert.deepEqual(waiting[0].reasons, { spam: 2, abuse: 1 });
+    assert.equal(waiting[0].review.comment, 'review 20');
+    assert.ok(!JSON.stringify(waiting).includes('uid-'), 'account ids stay on the server');
+    const moderate = `/api/moderation/reviews/${encodeURIComponent(reported.id)}`;
+    assert.equal((await request(0, `${moderate}/keep`, MARCUS, 'POST')).status, 200);
+    assert.equal((await request(1, reportUrl, ELENA, 'POST', { reason: 'spam' })).status, 201);
+    assert.deepEqual((await (await request(2, '/api/moderation/reports', MARCUS)).json()).reports, [], 'a settled report stays settled');
+    const editedReview = { rating: 1, comment: 'Worse than before.' };
+    assert.equal((await request(1, '/api/films/27205/review', author, 'PUT', editedReview)).status, 200);
+    assert.equal((await request(1, reportUrl, ELENA, 'POST', { reason: 'abuse' })).status, 201);
+    assert.equal((await (await request(2, '/api/moderation/reports', MARCUS)).json()).reports[0].review.comment, 'Worse than before.');
+    assert.equal((await request(0, moderate, ELENA, 'DELETE')).status, 403);
+    assert.equal((await request(0, moderate, MARCUS, 'DELETE')).status, 200);
+    assert.deepEqual((await (await request(2, '/api/moderation/reports', MARCUS)).json()).reports, []);
+    assert.equal((await request(1, reportUrl, MARCUS, 'POST', { reason: 'spam' })).status, 404);
+    assert.deepEqual(await getFirestore(apps[0]).collection('users').doc('uid-reader-20').listCollections(), []);
+
     // Deleting an account takes that person's reviews out of the ratings and leaves everyone else's.
     assert.equal((await request(1, '/api/watchlist/550', firstReader, 'POST')).status, 201);
     assert.equal((await request(1, reviewUrl, firstReader, 'PUT', { rating: 1, comment: 'Not for me.' })).status, 200);
     assert.equal((await request(2, '/api/account', firstReader, 'DELETE')).status, 200);
     const remaining = (await (await request(2, '/api/films/27205', firstReader)).json()).film;
-    assert.equal(remaining.reviewCount, 23);
+    assert.equal(remaining.reviewCount, 22);
     assert.equal(remaining.userReview, null);
     assert.equal((await (await request(2, '/api/films/550')).json()).film.averageRating, 3);
     assert.deepEqual((await (await request(2, '/api/watchlist', firstReader)).json()).watchlist, []);
@@ -482,17 +513,18 @@ describe('TMDB API Client Conventions', () => {
   });
 });
 
-describe('Cinema Gate Core Flows', () => {
+/** A server for one group of tests. Each has its own limit of 30 changes a minute. */
+function useApp() {
   let server: http.Server;
   let baseUrl: string;
-  let db: ReturnType<typeof createDatabase>;
+  const db = createDatabase(':memory:');
 
   before(async () => {
-    db = createDatabase(':memory:');
     const app = createApp(db, {
       tmdbClient: createStubTmdbClient(),
       verifyIdToken: fakeVerifier,
       watchlistStore: createMemoryWatchlistStore(),
+      moderatorEmails: ['Marcus@cinemagate.example'],
     });
 
     await new Promise<void>((resolve) => {
@@ -523,11 +555,11 @@ describe('Cinema Gate Core Flows', () => {
     return { status: res.status, body };
   }
 
-  it('reports database readiness without authentication', async () => {
-    const result = await apiFetch('/api/health');
-    assert.equal(result.status, 200);
-    assert.equal(result.body.status, 'ok');
-  });
+  return { db, apiFetch };
+}
+
+describe('Accounts and Moderation', () => {
+  const { db, apiFetch } = useApp();
 
   it('deletes an account only after a recent sign-in, and leaves nothing behind', async () => {
     const token = 'uid-leaving|leaving@cinemagate.example|Leaving';
@@ -557,6 +589,59 @@ describe('Cinema Gate Core Flows', () => {
     assert.equal((await apiFetch('/api/watchlist/27205', { token: `${token}|0|unconfirmed`, method: 'POST' })).status, 201);
     assert.equal((await apiFetch('/api/films/27205/review', { token, ...review })).status, 200);
     assert.equal((await apiFetch('/api/films/27205/review', { token: `${token}|0|unconfirmed`, method: 'DELETE' })).status, 200);
+  });
+
+  it('sends reported reviews to moderators, who keep or remove them', async () => {
+    const author = 'uid-rude|rude@cinemagate.example|Rude';
+    const reader = 'uid-reader|reader@cinemagate.example|Reader';
+    const other = 'uid-other|other@cinemagate.example|Other';
+    const report = (id: unknown, token: string | undefined, reason = 'abuse') =>
+      apiFetch(`/api/reviews/${id}/report`, { token, method: 'POST', body: JSON.stringify({ reason }) });
+    const waiting = async () =>
+      (await apiFetch('/api/moderation/reports', { token: MARCUS })).body.reports as Array<{ reasons: object; filmTitle: string }>;
+
+    const saved = await apiFetch('/api/films/27205/review', {
+      token: author, method: 'PUT', body: JSON.stringify({ rating: 1, comment: 'Something nasty.' }),
+    });
+    const { id } = saved.body.review as { id: number };
+    assert.equal((await report(id, undefined)).status, 401);
+    assert.equal((await report(id, reader, 'constructor')).body.code, 'INVALID_REASON');
+    assert.equal((await report(id, author)).body.code, 'OWN_REVIEW');
+    assert.equal((await report(999_999, reader)).status, 404);
+    assert.equal((await report(id, reader)).status, 201);
+    assert.equal((await report(id, reader)).status, 201);
+    assert.equal((await report(id, other)).status, 201);
+
+    for (const token of [undefined, reader, `${MARCUS}|0|unconfirmed`]) {
+      assert.equal((await apiFetch('/api/moderation/reports', { token })).status, 403);
+      assert.equal((await apiFetch(`/api/moderation/reviews/${id}`, { token, method: 'DELETE' })).status, 403);
+    }
+    assert.equal(((await apiFetch('/api/auth/me', { token: reader })).body.user as { moderator: boolean }).moderator, false);
+    assert.equal(((await apiFetch('/api/auth/me', { token: MARCUS })).body.user as { moderator: boolean }).moderator, true);
+
+    const [item] = await waiting();
+    assert.deepEqual(item.reasons, { abuse: 2 });
+    assert.equal(item.filmTitle, 'Inception');
+    assert.equal((await apiFetch(`/api/moderation/reviews/${id}/keep`, { token: MARCUS, method: 'POST' })).status, 200);
+    await report(id, reader);
+    assert.deepEqual(await waiting(), [], 'a settled report stays settled');
+
+    await report(id, 'uid-late|late@cinemagate.example|Late', 'spam');
+    assert.equal((await waiting()).length, 1);
+    assert.equal((await apiFetch(`/api/moderation/reviews/${id}`, { token: MARCUS, method: 'DELETE' })).status, 200);
+    assert.deepEqual(await waiting(), []);
+    const { film } = (await apiFetch('/api/films/27205')).body as { film: { reviews: Array<{ id: number }> } };
+    assert.ok(!film.reviews.some((review) => review.id === id));
+  });
+});
+
+describe('Cinema Gate Core Flows', () => {
+  const { db, apiFetch } = useApp();
+
+  it('reports database readiness without authentication', async () => {
+    const result = await apiFetch('/api/health');
+    assert.equal(result.status, 200);
+    assert.equal(result.body.status, 'ok');
   });
 
   it('keeps recommendations private and recomputes them from the latest ratings and watchlist', async () => {

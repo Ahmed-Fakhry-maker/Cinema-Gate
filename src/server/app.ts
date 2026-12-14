@@ -11,6 +11,7 @@ import {
 import { upsertFilmFromTmdb } from './db.ts';
 import { createFilmChat } from './film-chat.ts';
 import { limitPerMinute } from './rate-limit.ts';
+import { createSqliteReportStore, parseReviewId, type ReportStore } from './reports.ts';
 import { createOptionalReader, withTimeout } from './resilience.ts';
 import {
   countRatings, encodeCursor, parseCursor, REVIEW_PAGE_SIZE, summarizeRatings,
@@ -18,7 +19,10 @@ import {
 } from './reviews.ts';
 import { createAutoWatchlistStore, type WatchlistStore } from './watchlist.ts';
 import { createTmdbClient, TmdbApiError, type TmdbClient, type TmdbMovieRecord } from './tmdb.ts';
-import type { FilmDetail, FilmRecommendation, FilmSummary, ReviewItem, WatchlistEntry } from '../types/cinema.ts';
+import {
+  REPORT_REASONS,
+  type FilmDetail, type FilmRecommendation, type FilmSummary, type ReportReason, type ReviewItem, type WatchlistEntry,
+} from '../types/cinema.ts';
 
 const SUMMARY_TTL_MS = 5 * 60 * 1000;
 const SUMMARY_CACHE_LIMIT = 5000;
@@ -145,6 +149,10 @@ export function createApp(
     verifyIdToken?: IdTokenVerifier;
     watchlistStore?: WatchlistStore;
     reviewStore?: ReviewStore;
+    /** Must look for reviews in the same place as `reviewStore`. */
+    reportStore?: ReportStore;
+    /** People who may act on reported reviews, by email address. Defaults to MODERATOR_EMAILS. */
+    moderatorEmails?: string[];
     /** How long optional storage reads may take, and how long they pause after failing. */
     optionalReads?: { timeoutMs?: number; pauseMs?: number };
   },
@@ -152,6 +160,12 @@ export function createApp(
   const tmdb = options?.tmdbClient ?? createTmdbClient();
   const watchlist = options?.watchlistStore ?? createAutoWatchlistStore(db);
   const reviewStore = options?.reviewStore;
+  const reports = options?.reportStore ?? createSqliteReportStore(db);
+  const moderatorEmails = new Set((options?.moderatorEmails ?? process.env.MODERATOR_EMAILS?.split(',') ?? [])
+    .map((email) => email.trim().toLowerCase()).filter(Boolean));
+  // The address must be confirmed, or anyone could sign up with a moderator's.
+  const isModerator = (req: AuthenticatedRequest) =>
+    Boolean(req.user && req.emailVerified && req.email && moderatorEmails.has(req.email));
   const readOptional = createOptionalReader(options?.optionalReads);
   const app = express();
   // CSP is production-only: the Vite dev server relies on inline scripts and HMR websockets.
@@ -313,7 +327,7 @@ export function createApp(
   // Auth: Current user (sign-up/login/logout now happen in the browser via Firebase)
   app.get('/api/auth/me', (req, res) => {
     const authReq = req as AuthenticatedRequest;
-    res.json({ user: authReq.user ?? null });
+    res.json({ user: authReq.user ? { ...authReq.user, moderator: isModerator(authReq) } : null });
   });
 
   // Account: Delete everything stored about the signed-in user. The browser then deletes the Firebase sign-in.
@@ -326,6 +340,7 @@ export function createApp(
     try {
       await withTimeout((async () => {
         await watchlist.removeAll(firebaseUid!);
+        await reports.removeAll(firebaseUid!);
         if (reviewStore) {
           for (const tmdbId of await reviewStore.removeAll(firebaseUid!)) summaryCache.delete(tmdbId);
         } else {
@@ -741,6 +756,69 @@ export function createApp(
       averageRating: summary.average_rating !== null ? Number(Number(summary.average_rating).toFixed(1)) : null,
       reviewCount: Number(summary.review_count),
     });
+  });
+
+  // Reports: Tell the moderators about someone else's review
+  app.post('/api/reviews/:id/report', requireAuth, async (req, res) => {
+    const reason: unknown = req.body?.reason;
+    if (typeof reason !== 'string' || !Object.hasOwn(REPORT_REASONS, reason)) {
+      res.status(400).json({ error: 'Choose a reason for your report.', code: 'INVALID_REASON' });
+      return;
+    }
+    try {
+      const uid = (req as unknown as AuthenticatedRequest).firebaseUid!;
+      const result = await withTimeout(reports.report(uid, req.params.id, reason as ReportReason), STORAGE_TIMEOUT_MS);
+      if (result === 'missing') {
+        res.status(404).json({ error: 'That review is no longer here.', code: 'REVIEW_NOT_FOUND' });
+      } else if (result === 'own') {
+        res.status(400).json({ error: 'This is your own review. You can edit or delete it instead.', code: 'OWN_REVIEW' });
+      } else {
+        res.status(201).json({ ok: true });
+      }
+    } catch (err) {
+      handleApiError(res, err, 'Unable to send your report.');
+    }
+  });
+
+  // Moderation: only for the people listed in MODERATOR_EMAILS
+  app.use('/api/moderation', (req, res, next) => {
+    if (isModerator(req as AuthenticatedRequest)) next();
+    else res.status(403).json({ error: 'Only moderators can do this.', code: 'NOT_MODERATOR' });
+  });
+
+  app.get('/api/moderation/reports', async (_req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    try {
+      res.json({ reports: await withTimeout(reports.list(), STORAGE_TIMEOUT_MS) });
+    } catch (err) {
+      handleApiError(res, err, 'Unable to load reported reviews.');
+    }
+  });
+
+  app.post('/api/moderation/reviews/:id/keep', async (req, res) => {
+    try {
+      await withTimeout(reports.keep(req.params.id), STORAGE_TIMEOUT_MS);
+      res.json({ ok: true });
+    } catch (err) {
+      handleApiError(res, err, 'Unable to settle this report.');
+    }
+  });
+
+  app.delete('/api/moderation/reviews/:id', async (req, res) => {
+    try {
+      if (reviewStore) {
+        const target = parseReviewId(req.params.id);
+        if (target) {
+          await withTimeout(reviewStore.removeByAuthor(target.tmdbId, target.authorId), STORAGE_TIMEOUT_MS);
+          summaryCache.delete(target.tmdbId);
+        }
+      } else {
+        db.prepare('DELETE FROM reviews WHERE id = ?').run(Number(req.params.id));
+      }
+      res.json({ ok: true }); // already gone counts as done
+    } catch (err) {
+      handleApiError(res, err, 'Unable to remove this review.');
+    }
   });
 
   // Watchlist: Get user's personal watchlist (stored in Firestore, joined with locally cached film data)
