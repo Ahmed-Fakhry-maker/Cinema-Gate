@@ -24,6 +24,10 @@ const SUMMARY_TTL_MS = 5 * 60 * 1000;
 const SUMMARY_CACHE_LIMIT = 5000;
 /** How long to wait for storage when the request cannot succeed without it. */
 const STORAGE_TIMEOUT_MS = 10_000;
+/** Deleting everything a person saved can take many steps. */
+const ACCOUNT_DELETION_TIMEOUT_MS = 45_000;
+/** Deleting an account needs a fresh sign-in, so a computer left signed in is not enough. */
+const RECENT_SIGN_IN_SECONDS = 5 * 60;
 
 interface StoredFilmRow {
   id: number;
@@ -310,6 +314,28 @@ export function createApp(
   app.get('/api/auth/me', (req, res) => {
     const authReq = req as AuthenticatedRequest;
     res.json({ user: authReq.user ?? null });
+  });
+
+  // Account: Delete everything stored about the signed-in user. The browser then deletes the Firebase sign-in.
+  app.delete('/api/account', requireAuth, async (req, res) => {
+    const { user, firebaseUid, authTime } = req as AuthenticatedRequest;
+    if (!authTime || Date.now() / 1000 - authTime > RECENT_SIGN_IN_SECONDS) {
+      res.status(403).json({ error: 'Please confirm it’s you, then try again.', code: 'RECENT_SIGN_IN_REQUIRED' });
+      return;
+    }
+    try {
+      await withTimeout((async () => {
+        await watchlist.removeAll(firebaseUid!);
+        if (reviewStore) {
+          for (const tmdbId of await reviewStore.removeAll(firebaseUid!)) summaryCache.delete(tmdbId);
+        } else {
+          db.prepare('DELETE FROM users WHERE id = ?').run(user!.id); // reviews go with it
+        }
+      })(), ACCOUNT_DELETION_TIMEOUT_MS);
+      res.json({ ok: true });
+    } catch (err) {
+      handleApiError(res, err, 'Unable to delete your account.');
+    }
   });
 
   app.get('/api/recommendations', requireAuth, async (req, res) => {

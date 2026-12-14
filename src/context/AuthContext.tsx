@@ -1,7 +1,11 @@
 import {
+  EmailAuthProvider,
   GoogleAuthProvider,
   createUserWithEmailAndPassword,
+  deleteUser,
   onAuthStateChanged,
+  reauthenticateWithCredential,
+  reauthenticateWithPopup,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
@@ -31,6 +35,8 @@ interface AuthContextValue {
   logout: () => Promise<void>;
   /** Emails a link to choose a new password. Never reveals whether the address has an account. */
   resetPassword: (email: string) => Promise<void>;
+  /** Confirms who is asking, with their password or (without one) a Google window, then deletes everything. */
+  deleteAccount: (password?: string) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -55,6 +61,7 @@ const FIREBASE_ERRORS: Record<string, string> = {
   'auth/account-exists-with-different-credential': 'You already have an account with this email. Sign in with your password.',
   'auth/operation-not-allowed': 'This way of signing in isn’t available right now. Please try another.',
   'auth/unauthorized-domain': 'This way of signing in isn’t available right now. Please try another.',
+  'auth/user-mismatch': 'That’s a different Google account. Please choose the one you use for Cinema Gate.',
   'auth/user-disabled': 'This account has been disabled.',
   'auth/network-request-failed': 'Network error. Check your connection and try again.',
 };
@@ -195,6 +202,32 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const deleteAccount = useCallback(async (password?: string) => {
+    const account = firebaseAuth.currentUser;
+    if (!account?.email) throw new Error('Please sign in again, then delete your account.');
+    try {
+      if (password === undefined) {
+        const provider = new GoogleAuthProvider();
+        provider.setCustomParameters({ login_hint: account.email });
+        await reauthenticateWithPopup(account, provider);
+      } else {
+        await reauthenticateWithCredential(account, EmailAuthProvider.credential(account.email, password));
+      }
+    } catch (err) {
+      const code = (err as { code?: string } | null)?.code;
+      if (code === 'auth/invalid-credential' || code === 'auth/wrong-password') throw new Error('That password isn’t right.');
+      throw friendlyAuthError(err);
+    }
+    // The data goes first: without the sign-in, nobody could ask for it to be deleted.
+    await api.deleteAccountData();
+    try {
+      await deleteUser(account);
+    } catch {
+      throw new Error('Your reviews and watchlist are deleted, but your sign-in isn’t yet. Please try again.');
+    }
+    setUser(null);
+  }, []);
+
   const logout = useCallback(async () => {
     await signOut(firebaseAuth);
     setUser(null);
@@ -215,6 +248,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         loginWithGoogle,
         logout,
         resetPassword,
+        deleteAccount,
       }}
     >
       {children}

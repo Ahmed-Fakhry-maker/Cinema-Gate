@@ -46,6 +46,8 @@ export const api = {
   chat: (message: string, signal: AbortSignal) =>
     request<FilmChatResponse>(`/api/chat?${new URLSearchParams({ message })}`, { signal }),
   getMe: () => request<{ user: User | null }>('/api/auth/me'),
+  /** Deletes the reviews and watchlist. Needs a sign-in from the last few minutes. */
+  deleteAccountData: () => request<{ ok: boolean }>('/api/account', { method: 'DELETE' }),
   getRecommendations: (signal: AbortSignal) =>
     request<{ recommendations: FilmRecommendation[] }>('/api/recommendations', { signal }),
 

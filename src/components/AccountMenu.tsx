@@ -1,9 +1,11 @@
-import { ChevronDown, KeyRound, LogOut } from 'lucide-react';
-import { useEffect, useId, useRef, useState } from 'react';
+import { ChevronDown, KeyRound, LogOut, Trash2 } from 'lucide-react';
+import { lazy, Suspense, useEffect, useId, useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext.tsx';
 import { useToast } from '../context/ToastContext.tsx';
 import { firebaseAuth } from '../lib/firebase.ts';
 import type { User } from '../types/cinema.ts';
+
+const DeleteAccountDialog = lazy(() => import('./DeleteAccountDialog.tsx'));
 
 const ITEM_CLASS = 'w-full min-h-[44px] px-3 inline-flex items-center gap-2.5 rounded-lg text-sm text-[#E4E4E7] hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-[#E5A00D] transition-colors cursor-pointer';
 
@@ -11,10 +13,11 @@ export function AccountMenu({ user }: { user: User }) {
   const { logout, resetPassword } = useAuth();
   const showToast = useToast();
   const [open, setOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const container = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const panelId = useId();
-  const hasPassword = firebaseAuth.currentUser?.providerData.some(({ providerId }) => providerId === 'password');
+  const hasPassword = firebaseAuth.currentUser?.providerData.some(({ providerId }) => providerId === 'password') ?? false;
 
   useEffect(() => {
     if (!open) return;
@@ -84,8 +87,26 @@ export function AccountMenu({ user }: { user: User }) {
             <LogOut className="w-4 h-4" aria-hidden="true" />
             Sign out
           </button>
+          <div className="mt-2 pt-2 border-t border-white/10">
+            <button
+              type="button"
+              className={`${ITEM_CLASS} text-[#FCA5A5]`}
+              onClick={() => {
+                // Focus comes back here when the dialog closes.
+                trigger.current?.focus();
+                setOpen(false);
+                setDeleting(true);
+              }}
+            >
+              <Trash2 className="w-4 h-4" aria-hidden="true" />
+              Delete account
+            </button>
+          </div>
         </div>
       )}
+      <Suspense fallback={null}>
+        {deleting && <DeleteAccountDialog hasPassword={hasPassword} onClose={() => setDeleting(false)} />}
+      </Suspense>
     </div>
   );
 }

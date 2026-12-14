@@ -39,12 +39,14 @@ function flakyStorage() {
     getSummaries: (ids) => { state.summaryReads++; return respond(new Map(ids.map((id) => [id, summary]))); },
     save: async () => { throw new Error('not used'); },
     remove: () => respond(summary),
+    removeAll: () => respond([]),
   };
   const memory = createMemoryWatchlistStore();
   const watchlistStore: WatchlistStore = {
     list: async (uid) => respond(await memory.list(uid)),
     add: async (uid, key) => respond(await memory.add(uid, key)),
     remove: async (uid, key) => respond(await memory.remove(uid, key)),
+    removeAll: async (uid) => respond(await memory.removeAll(uid)),
   };
   return { state, reviewStore, watchlistStore };
 }

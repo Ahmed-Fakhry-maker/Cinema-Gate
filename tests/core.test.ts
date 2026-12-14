@@ -91,11 +91,11 @@ function createStubTmdbClient(): TmdbClient {
   };
 }
 
-// Stand-in for Firebase: a token is "uid|email|name"; anything else is rejected like an invalid ID token.
+// Stand-in for Firebase: a token is "uid|email|name", or "uid|email|name|seconds since sign-in"; anything else is rejected like an invalid ID token.
 const fakeVerifier: IdTokenVerifier = async (token) => {
-  const [uid, email, name] = token.split('|');
+  const [uid, email, name, age = '0'] = token.split('|');
   if (!uid || !email) throw new Error('invalid token');
-  return { uid, email, name: name || null };
+  return { uid, email, name: name || null, authTime: Math.floor(Date.now() / 1000) - Number(age) };
 };
 const ELENA = 'uid-elena|elena@cinemagate.example|Elena Rostova';
 const MARCUS = 'uid-marcus|marcus@cinemagate.example|Marcus Vance';
@@ -162,6 +162,19 @@ it('shares reviews, saves, and recommendations across fresh server instances', {
     assert.deepEqual(older.reviews.map((review: { comment: string }) => review.comment), ['review 3', 'review 2', 'review 1', 'review 0']);
     assert.equal(older.reviews[3].isOwner, true);
     assert.equal(older.nextCursor, null);
+
+    // Deleting an account takes that person's reviews out of the ratings and leaves everyone else's.
+    assert.equal((await request(1, '/api/watchlist/550', firstReader, 'POST')).status, 201);
+    assert.equal((await request(1, reviewUrl, firstReader, 'PUT', { rating: 1, comment: 'Not for me.' })).status, 200);
+    assert.equal((await request(2, '/api/account', firstReader, 'DELETE')).status, 200);
+    const remaining = (await (await request(2, '/api/films/27205', firstReader)).json()).film;
+    assert.equal(remaining.reviewCount, 23);
+    assert.equal(remaining.userReview, null);
+    assert.equal((await (await request(2, '/api/films/550')).json()).film.averageRating, 3);
+    assert.deepEqual((await (await request(2, '/api/watchlist', firstReader)).json()).watchlist, []);
+    const traces = await getFirestore(apps[0]).collection('users').doc('uid-reader-0').listCollections();
+    assert.deepEqual(traces, []);
+    assert.equal((await request(0, '/api/account', firstReader, 'DELETE')).status, 200, 'repeating is harmless');
 
     // The watchlist DELETE must also work on a cold instance with no film cache.
     assert.equal((await request(2, '/api/watchlist/27205', ELENA, 'DELETE')).status, 200);
@@ -514,6 +527,25 @@ describe('Cinema Gate Core Flows', () => {
     const result = await apiFetch('/api/health');
     assert.equal(result.status, 200);
     assert.equal(result.body.status, 'ok');
+  });
+
+  it('deletes an account only after a recent sign-in, and leaves nothing behind', async () => {
+    const token = 'uid-leaving|leaving@cinemagate.example|Leaving';
+    const review = { method: 'PUT', body: JSON.stringify({ rating: 2, comment: 'Going away.' }) };
+    assert.equal((await apiFetch('/api/films/27205/review', { token, ...review })).status, 200);
+    assert.equal((await apiFetch('/api/watchlist/27205', { token, method: 'POST' })).status, 201);
+
+    assert.equal((await apiFetch('/api/account', { method: 'DELETE' })).status, 401);
+    const stale = await apiFetch('/api/account', { token: `${token}|600`, method: 'DELETE' });
+    assert.equal(stale.status, 403);
+    assert.equal(stale.body.code, 'RECENT_SIGN_IN_REQUIRED');
+    assert.equal((await apiFetch('/api/account', { token, method: 'DELETE' })).status, 200);
+
+    const { count } = db.prepare("SELECT COUNT(*) AS count FROM users WHERE firebase_uid = 'uid-leaving'").get() as { count: number };
+    assert.equal(count, 0);
+    const { film } = (await apiFetch('/api/films/27205')).body as { film: { reviews: Array<{ comment: string }> } };
+    assert.ok(!film.reviews.some((item) => item.comment === 'Going away.'));
+    assert.deepEqual((await apiFetch('/api/watchlist', { token })).body.watchlist, []);
   });
 
   it('keeps recommendations private and recomputes them from the latest ratings and watchlist', async () => {

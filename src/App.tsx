@@ -21,6 +21,7 @@ const SEARCH_DELAY_MS = 350;
 const loadAuthDialog = () => import('./components/AuthDialog.tsx');
 const AuthDialog = lazy(loadAuthDialog);
 const WatchlistView = lazy(() => import('./components/WatchlistView.tsx'));
+const PrivacyView = lazy(() => import('./components/PrivacyView.tsx'));
 const FilmChatbot = lazy(() => import('./components/FilmChatbot.tsx'));
 
 function CinemaAppShell() {
@@ -144,6 +145,7 @@ function CinemaAppShell() {
   }, []);
 
   const pageTitle = route.view === 'watchlist' ? 'Your Watchlist'
+    : route.view === 'privacy' ? 'Privacy'
     : route.view === 'not-found' ? 'Page not found'
     : route.view === 'catalogue' ? catalogueTitle : '';
   useEffect(() => {
@@ -190,7 +192,7 @@ function CinemaAppShell() {
   let activeNav: ActiveRoute = 'catalogue';
   if (route.view === 'watchlist') activeNav = 'watchlist';
   else if (route.view === 'film') activeNav = 'film';
-  else if (route.view === 'not-found') activeNav = 'none';
+  else if (route.view === 'not-found' || route.view === 'privacy') activeNav = 'none';
   else if (sortBy === 'rating') activeNav = 'top-rated';
 
   return (
@@ -224,6 +226,8 @@ function CinemaAppShell() {
             onBack={closeFilm}
             onFilmChanged={handleFilmChanged}
           />
+        ) : route.view === 'privacy' ? (
+          <PrivacyView onOpenCookieSettings={() => setAnalyticsBanner('reopened')} />
         ) : route.view === 'not-found' ? (
           <NotFoundView onBrowse={() => navigate('/')} />
         ) : (
@@ -277,7 +281,7 @@ function CinemaAppShell() {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-x-6">
-            {[['Browse', '/'], ['Top Rated', '/?sort=rating'], ['Watchlist', '/watchlist']].map(([label, path]) => (
+            {[['Browse', '/'], ['Top Rated', '/?sort=rating'], ['Watchlist', '/watchlist'], ['Privacy', '/privacy']].map(([label, path]) => (
               <AppLink
                 key={path}
                 href={path}

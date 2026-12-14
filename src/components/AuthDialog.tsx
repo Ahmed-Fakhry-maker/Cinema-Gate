@@ -177,6 +177,13 @@ export default function AuthDialog() {
             </div>
           )}
 
+          {authMode === 'signup' && (
+            <p className="text-xs text-[#A1A1AA] leading-relaxed">
+              Your name appears on reviews you publish.{' '}
+              <a href="/privacy" target="_blank" className="text-[#E5A00D] hover:underline">How we handle your information</a>
+            </p>
+          )}
+
           {error && (
             <p
               role="alert"

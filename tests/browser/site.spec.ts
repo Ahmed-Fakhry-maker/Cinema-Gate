@@ -21,12 +21,13 @@ const test = base.extend<{ outside: string[]; site: void }>({
       if (url.startsWith('https://image.tmdb.org/')) return route.fulfill({ contentType: 'image/png', body: PIXEL });
       if (url.includes('accounts:signInWithPassword')) {
         const now = Math.floor(Date.now() / 1000);
-        const idToken = `${json({ alg: 'none' })}.${json({ sub: uid, email, name: 'Test Person', iat: now, exp: now + 3600 })}.x`;
+        const idToken = `${json({ alg: 'none' })}.${json({ sub: uid, email, name: 'Test Person', auth_time: now, iat: now, exp: now + 3600 })}.x`;
         return route.fulfill({ json: { localId: uid, email, displayName: 'Test Person', idToken, refreshToken: 'r', expiresIn: '3600' } });
       }
       if (url.includes('accounts:lookup')) {
         return route.fulfill({ json: { users: [{ localId: uid, email, displayName: 'Test Person', providerUserInfo: [{ providerId: 'password', email, rawId: email }] }] } });
       }
+      if (url.includes('accounts:delete')) return route.fulfill({ json: {} });
       return route.abort();
     });
     await use();
@@ -112,6 +113,35 @@ test('a review can be written and deleted', async ({ page }) => {
   await expect(page.getByRole('article')).toHaveCount(0);
 });
 
+test('an account can be deleted, along with its reviews', async ({ page, outside }) => {
+  await open(page, `/films/${test.info().project.name === 'phone' ? 20 : 21}`);
+  await page.getByRole('main').getByRole('button', { name: 'Sign In' }).click();
+  await signIn(page);
+  await page.getByRole('radio', { name: '5 stars' }).check();
+  await page.getByLabel('Written Review').fill('Soon to be gone.');
+  await page.getByRole('button', { name: 'Publish Review' }).click();
+  await expect(page.getByRole('article').getByText('Soon to be gone.')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Account: Test Person' }).click();
+  await page.getByRole('button', { name: 'Delete account' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Delete your account?' });
+  await expect(dialog.getByLabel('Enter your password to confirm')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Account: Test Person' })).toBeFocused();
+
+  await page.getByRole('button', { name: 'Account: Test Person' }).click();
+  await page.getByRole('button', { name: 'Delete account' }).click();
+  await dialog.getByLabel('Enter your password to confirm').fill('not-a-real-password');
+  await dialog.getByRole('button', { name: 'Delete Account' }).click();
+  await expect(page.getByText('Your account and everything in it are deleted.')).toBeVisible();
+  await expect(page.getByRole('banner').getByRole('button', { name: 'Sign In' })).toBeVisible();
+  expect(outside.some((url) => url.includes('accounts:delete'))).toBe(true);
+  await page.reload();
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  await expect(page.getByText('Soon to be gone.')).toHaveCount(0);
+});
+
 test('analytics loads only after the visitor accepts', async ({ page, outside }) => {
   const google = () => outside.filter((url) => /googletagmanager|google-analytics|firebaseinstallations/.test(url));
   const banner = page.getByRole('region', { name: 'Visitor statistics' });
@@ -137,7 +167,7 @@ test('analytics loads only after the visitor accepts', async ({ page, outside })
 });
 
 test('every page credits TMDB and fits the screen', async ({ page }) => {
-  for (const path of ['/', '/films/7', '/watchlist']) {
+  for (const path of ['/', '/films/7', '/watchlist', '/privacy']) {
     await open(page, path);
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
     await expect(page.getByText('This product uses the TMDB API but is not endorsed or certified by TMDB.')).toBeVisible();

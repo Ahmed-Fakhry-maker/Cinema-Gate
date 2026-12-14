@@ -16,6 +16,7 @@ export interface WatchlistStore {
   /** No-op when the film is already saved, so the original `addedAt` is kept. */
   add(uid: string, filmKey: string, addedAt?: string): Promise<void>;
   remove(uid: string, filmKey: string): Promise<void>;
+  removeAll(uid: string): Promise<void>;
 }
 
 const ALREADY_EXISTS = 6; // gRPC status code from Firestore create()
@@ -50,6 +51,16 @@ export function createFirestoreWatchlistStore(firestore?: Firestore): WatchlistS
     async remove(uid, filmKey) {
       await entries(uid).doc(filmKey).delete();
     },
+    async removeAll(uid) {
+      const list = entries(uid);
+      const docs = await list.listDocuments();
+      // Firestore accepts up to 500 changes at once.
+      for (let start = 0; start < docs.length; start += 500) {
+        const batch = list.firestore.batch();
+        for (const doc of docs.slice(start, start + 500)) batch.delete(doc);
+        await batch.commit();
+      }
+    },
   };
 }
 
@@ -69,6 +80,9 @@ export function createMemoryWatchlistStore(): WatchlistStore {
     },
     async remove(uid, filmKey) {
       data.get(uid)?.delete(filmKey);
+    },
+    async removeAll(uid) {
+      data.delete(uid);
     },
   };
 }
@@ -124,6 +138,10 @@ export function createSqliteWatchlistStore(db: DatabaseSync): WatchlistStore {
       if (!film) return;
 
       db.prepare('DELETE FROM watchlist WHERE user_id = ? AND film_id = ?').run(user.id, film.id);
+    },
+
+    async removeAll(uid: string): Promise<void> {
+      db.prepare('DELETE FROM watchlist WHERE user_id = (SELECT id FROM users WHERE firebase_uid = ?)').run(uid);
     },
   };
 }

@@ -5,6 +5,7 @@ import { cataloguePath, filmPath, parseCatalogueQuery, parseRoute } from '../src
 test('addresses map to pages, and unknown or malformed ones are handled', () => {
   assert.deepEqual(parseRoute('/'), { view: 'catalogue' });
   assert.deepEqual(parseRoute('/watchlist/'), { view: 'watchlist' });
+  assert.deepEqual(parseRoute('/privacy'), { view: 'privacy' });
   assert.deepEqual(parseRoute('/films/550'), { view: 'film', slug: '550' });
   assert.deepEqual(parseRoute(filmPath('a b/c')), { view: 'film', slug: 'a b/c' });
   assert.deepEqual(parseRoute('/films/%E0%A4'), { view: 'film', slug: '%E0%A4' });

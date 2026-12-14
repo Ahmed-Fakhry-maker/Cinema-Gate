@@ -25,6 +25,8 @@ export interface ReviewStore {
   getSummaries(tmdbIds: number[]): Promise<Map<number, RatingSummary>>;
   save(uid: string, input: ReviewInput): Promise<RatingSummary & { review: ReviewItem }>;
   remove(uid: string, tmdbId: number): Promise<RatingSummary | null>;
+  /** Deletes everything the user wrote. Safe to repeat if it stops halfway. Returns the films affected. */
+  removeAll(uid: string): Promise<number[]>;
 }
 
 export function summarizeRatings(sum: number, count: number): RatingSummary {
@@ -88,7 +90,7 @@ export function createFirestoreReviewStore(db: Firestore): ReviewStore {
     };
   }
 
-  return {
+  const store: ReviewStore = {
     async getFilmReviews(tmdbId, uid) {
       const first = await readPage(tmdbId, uid);
       const mine = first.reviews.find((review) => review.isOwner) ?? null;
@@ -171,5 +173,14 @@ export function createFirestoreReviewStore(db: Firestore): ReviewStore {
         return summarizeRatings(sum, count);
       });
     },
+    async removeAll(uid) {
+      const tmdbIds = (await ratedFilms(uid).listDocuments()).map((doc) => Number(doc.id));
+      // One transaction per film keeps its average right. A few at a time is gentle on Firestore.
+      for (let start = 0; start < tmdbIds.length; start += 10) {
+        await Promise.all(tmdbIds.slice(start, start + 10).map((id) => store.remove(uid, id)));
+      }
+      return tmdbIds;
+    },
   };
+  return store;
 }
