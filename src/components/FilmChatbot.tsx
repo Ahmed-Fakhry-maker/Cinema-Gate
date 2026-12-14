@@ -25,6 +25,7 @@ export function FilmChatbot({ genres, onOpenFilm }: {
   onOpenFilm: (slug: string) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [tucked, setTucked] = useState(false);
   const [messages, setMessages] = useState<Message[]>([INTRO]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
@@ -39,6 +40,20 @@ export function FilmChatbot({ genres, onOpenFilm }: {
   const availableGenres = chatGenres.length ? chatGenres : genres;
 
   useEffect(() => () => controller.current?.abort(), []);
+
+  // On phones the button covers films, so it steps aside while scrolling down and returns on the way up.
+  useEffect(() => {
+    let last = window.scrollY;
+    const onScroll = () => {
+      const now = window.scrollY;
+      if (Math.abs(now - last) < 12) return;
+      const atEnd = now + window.innerHeight >= document.documentElement.scrollHeight - 80;
+      setTucked(now > last && now > 80 && !atEnd);
+      last = now;
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
 
   useEffect(() => {
     if (open) composer.current?.focus();
@@ -189,9 +204,10 @@ export function FilmChatbot({ genres, onOpenFilm }: {
       ) : null}
       <button ref={launcher} type="button" onClick={() => open ? close() : setOpen(true)}
         aria-label={open ? 'Close Marquee' : 'Ask Marquee'}
-        aria-expanded={open} aria-controls={open ? 'film-chat-panel' : undefined} className="film-chat-launcher">
+        aria-expanded={open} aria-controls={open ? 'film-chat-panel' : undefined} className="film-chat-launcher"
+        data-tucked={tucked && !open}>
         <MessageCircle size={20} aria-hidden="true" />
-        <span>{open ? 'Close ' : 'Ask '}<MarqueeWordmark /></span>
+        <span className={open ? undefined : 'hidden sm:inline'}>{open ? 'Close ' : 'Ask '}<MarqueeWordmark /></span>
       </button>
     </div>
   );

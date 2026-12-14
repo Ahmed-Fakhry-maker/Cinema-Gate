@@ -1,5 +1,5 @@
 import { Star } from 'lucide-react';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 
 interface StarRatingDisplayProps {
   rating: number | null;
@@ -15,13 +15,14 @@ export function StarRatingDisplay({ rating, reviewCount, size = 'sm' }: StarRati
     <div className="inline-flex items-center gap-2">
       <div
         className="inline-flex items-center gap-0.5"
+        role="img"
         aria-label={rating !== null ? `${rating} out of 5 stars` : 'Not yet reviewed'}
       >
         {[1, 2, 3, 4, 5].map((value) => (
           <Star
             key={value}
             className={`${iconClass} ${
-              value <= filledCount ? 'fill-[#E5A00D] text-[#E5A00D]' : 'fill-transparent text-[#3F3F46]'
+              value <= filledCount ? 'fill-[#E5A00D] text-[#E5A00D]' : 'fill-transparent text-[#71717A]'
             }`}
             strokeWidth={1.75}
           />
@@ -48,6 +49,7 @@ interface StarRatingInputProps {
 export function StarRatingInput({ value, onChange, disabled = false }: StarRatingInputProps) {
   const [hovered, setHovered] = useState<number | null>(null);
   const activeValue = hovered ?? value;
+  const groupName = useId();
 
   return (
     <div
@@ -58,25 +60,31 @@ export function StarRatingInput({ value, onChange, disabled = false }: StarRatin
       {[1, 2, 3, 4, 5].map((star) => {
         const active = star <= activeValue;
         return (
-          <button
+          // Real radio buttons give the arrow keys and screen readers the behaviour they expect.
+          <label
             key={star}
-            type="button"
-            disabled={disabled}
             onMouseEnter={() => setHovered(star)}
             onMouseLeave={() => setHovered(null)}
-            onClick={() => onChange(star)}
-            role="radio"
-            aria-checked={value === star}
-            aria-label={`Rate ${star} ${star === 1 ? 'star' : 'stars'}`}
-            className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-md transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E5A00D] disabled:opacity-50 cursor-pointer"
+            className="relative min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-md has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-[#E5A00D] has-[:disabled]:opacity-50 cursor-pointer"
           >
+            <input
+              type="radio"
+              name={groupName}
+              value={star}
+              checked={value === star}
+              disabled={disabled}
+              onChange={() => onChange(star)}
+              aria-label={`${star} ${star === 1 ? 'star' : 'stars'}`}
+              className="absolute inset-0 opacity-0 cursor-pointer"
+            />
             <Star
+              aria-hidden="true"
               className={`w-6 h-6 transition-colors duration-150 ${
-                active ? 'fill-[#E5A00D] text-[#E5A00D]' : 'fill-transparent text-[#52525B] hover:text-[#E5A00D]'
+                active ? 'fill-[#E5A00D] text-[#E5A00D]' : 'fill-transparent text-[#71717A]'
               }`}
               strokeWidth={1.75}
             />
-          </button>
+          </label>
         );
       })}
       <span className="ml-2 font-mono text-sm text-[#A1A1AA] tabular-nums">

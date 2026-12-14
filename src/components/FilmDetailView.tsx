@@ -204,7 +204,7 @@ export function FilmDetailView({ slug, backLabel, onBack, onFilmChanged }: FilmD
         <button
           type="button"
           onClick={onBack}
-          className="inline-flex items-center gap-2 text-sm font-medium text-[#A1A1AA] hover:text-white cursor-pointer"
+          className="min-h-[44px] inline-flex items-center gap-2 text-sm font-medium text-[#A1A1AA] hover:text-white cursor-pointer"
         >
           <ArrowLeft className="w-4 h-4" />
           <span>{backLabel}</span>
@@ -241,7 +241,7 @@ export function FilmDetailView({ slug, backLabel, onBack, onFilmChanged }: FilmD
           <button
             type="button"
             onClick={onBack}
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-[#0B0D11]/75 backdrop-blur-sm border border-white/15 text-sm font-medium text-white hover:border-white/40 transition-colors cursor-pointer"
+            className="min-h-[44px] inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-[#0B0D11]/75 backdrop-blur-sm border border-white/15 text-sm font-medium text-white hover:border-white/40 transition-colors cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4" />
             <span>{backLabel}</span>
@@ -324,21 +324,21 @@ export function FilmDetailView({ slug, backLabel, onBack, onFilmChanged }: FilmD
             {/* Metadata Grid */}
             <dl className="mt-7 grid grid-cols-2 sm:grid-cols-4 gap-4 py-4 border-y border-white/10">
               <div>
-                <dt className="text-xs uppercase tracking-wider text-[#71717A]">Director</dt>
+                <dt className="text-xs uppercase tracking-wider text-[#A1A1AA]">Director</dt>
                 <dd className="text-sm font-medium text-white mt-1">{film.director}</dd>
               </div>
               <div>
-                <dt className="text-xs uppercase tracking-wider text-[#71717A]">Release Year</dt>
+                <dt className="text-xs uppercase tracking-wider text-[#A1A1AA]">Release Year</dt>
                 <dd className="font-mono text-sm font-medium text-white mt-1 tabular-nums">
                   {film.releaseYear || 'TBA'}
                 </dd>
               </div>
               <div>
-                <dt className="text-xs uppercase tracking-wider text-[#71717A]">Genre</dt>
+                <dt className="text-xs uppercase tracking-wider text-[#A1A1AA]">Genre</dt>
                 <dd className="text-sm font-medium text-white mt-1">{(film.genres ?? [film.genre]).slice(0, 2).join(', ')}</dd>
               </div>
               <div>
-                <dt className="text-xs uppercase tracking-wider text-[#71717A]">Runtime</dt>
+                <dt className="text-xs uppercase tracking-wider text-[#A1A1AA]">Runtime</dt>
                 <dd className="font-mono text-sm font-medium text-white mt-1 tabular-nums">
                   {film.runtimeMinutes > 0 ? `${film.runtimeMinutes} min` : '—'}
                 </dd>
@@ -384,7 +384,7 @@ export function FilmDetailView({ slug, backLabel, onBack, onFilmChanged }: FilmD
                 <span className="font-mono text-5xl font-semibold text-white tabular-nums">
                   {film.averageRating !== null ? film.averageRating.toFixed(1) : '—'}
                 </span>
-                <span className="text-sm text-[#71717A] font-mono tabular-nums">/ 5.0</span>
+                <span className="text-sm text-[#A1A1AA] font-mono tabular-nums">/ 5.0</span>
               </div>
               <p className="text-sm text-[#A1A1AA] mt-1 tabular-nums">
                 {film.reviewsUnavailable
@@ -450,7 +450,7 @@ export function FilmDetailView({ slug, backLabel, onBack, onFilmChanged }: FilmD
                     type="button"
                     disabled={deletingReview}
                     onClick={() => setConfirmingDelete(true)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#FCA5A5] hover:bg-[#7F1D1D]/30 rounded-md transition-colors cursor-pointer"
+                    className="min-h-[44px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#FCA5A5] hover:bg-[#7F1D1D]/30 rounded-md transition-colors cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     <span>{deletingReview ? 'Removing...' : 'Delete'}</span>
@@ -461,7 +461,7 @@ export function FilmDetailView({ slug, backLabel, onBack, onFilmChanged }: FilmD
               {user ? (
                 <form onSubmit={handleSubmitReview} className="mt-5 space-y-5">
                   <div>
-                    <span className="block text-sm font-medium text-[#E4E4E7] mb-1.5">Your Rating</span>
+                    <span aria-hidden="true" className="block text-sm font-medium text-[#E4E4E7] mb-1.5">Your Rating</span>
                     <StarRatingInput value={rating} onChange={setRating} disabled={savingReview} />
                   </div>
 
@@ -478,7 +478,7 @@ export function FilmDetailView({ slug, backLabel, onBack, onFilmChanged }: FilmD
                       value={comment}
                       onChange={(e) => setComment(e.target.value)}
                       placeholder="Share your thoughts on direction, pacing, performances, or cinematography..."
-                      className="w-full px-3.5 py-2.5 text-sm bg-[#0B0D11] border border-white/15 rounded-lg text-white placeholder:text-[#71717A] focus:outline-none focus:border-[#E5A00D] leading-relaxed"
+                      className="w-full px-3.5 py-2.5 text-base sm:text-sm bg-[#0B0D11] border border-white/15 rounded-lg text-white placeholder:text-[#A1A1AA] focus:outline-none focus:border-[#E5A00D] leading-relaxed"
                     />
                   </div>
 
@@ -498,7 +498,7 @@ export function FilmDetailView({ slug, backLabel, onBack, onFilmChanged }: FilmD
                   <button
                     type="submit"
                     disabled={savingReview}
-                    className="px-5 py-2.5 text-sm font-semibold text-[#0B0D11] bg-[#E5A00D] rounded-lg hover:bg-[#F5B82E] disabled:opacity-60 transition-colors duration-150 cursor-pointer"
+                    className="min-h-[44px] px-5 py-2.5 text-sm font-semibold text-[#0B0D11] bg-[#E5A00D] rounded-lg hover:bg-[#F5B82E] disabled:opacity-60 transition-colors duration-150 cursor-pointer"
                   >
                     {savingReview
                       ? 'Saving...'
@@ -516,14 +516,14 @@ export function FilmDetailView({ slug, backLabel, onBack, onFilmChanged }: FilmD
                     <button
                       type="button"
                       onClick={() => openAuthModal('login')}
-                      className="px-4 py-2 text-sm font-semibold text-[#0B0D11] bg-[#E5A00D] rounded-lg hover:bg-[#F5B82E] transition-colors whitespace-nowrap cursor-pointer"
+                      className="min-h-[44px] px-4 py-2 text-sm font-semibold text-[#0B0D11] bg-[#E5A00D] rounded-lg hover:bg-[#F5B82E] transition-colors whitespace-nowrap cursor-pointer"
                     >
                       Sign In
                     </button>
                     <button
                       type="button"
                       onClick={() => openAuthModal('signup')}
-                      className="px-4 py-2 text-sm font-medium text-white bg-[#181C26] border border-white/15 rounded-lg hover:bg-[#222736] transition-colors whitespace-nowrap cursor-pointer"
+                      className="min-h-[44px] px-4 py-2 text-sm font-medium text-white bg-[#181C26] border border-white/15 rounded-lg hover:bg-[#222736] transition-colors whitespace-nowrap cursor-pointer"
                     >
                       Create Account
                     </button>
@@ -551,12 +551,12 @@ export function FilmDetailView({ slug, backLabel, onBack, onFilmChanged }: FilmD
                           <span className="font-semibold text-white">{review.author.name}</span>
                           {review.isOwner && (
                             <>
-                              <span aria-hidden="true" className="text-[#71717A]">·</span>
+                              <span aria-hidden="true" className="text-[#A1A1AA]">·</span>
                               <span className="text-xs font-medium text-[#E5A00D]">Your review</span>
                             </>
                           )}
                         </div>
-                        <span className="font-mono text-xs text-[#71717A] tabular-nums">
+                        <span className="font-mono text-xs text-[#A1A1AA] tabular-nums">
                           {formatDate(review.updatedAt)}
                         </span>
                       </div>

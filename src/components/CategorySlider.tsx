@@ -1,4 +1,4 @@
-import { Check } from 'lucide-react';
+import { Check, Pause, Play } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 interface CategorySliderProps {
@@ -16,11 +16,14 @@ export function CategorySlider({ genres, selectedGenre, onGenreChange }: Categor
   const loopWidth = useRef(0);
   const resumeAt = useRef(0);
   const [focused, setFocused] = useState(false);
+  const [hovered, setHovered] = useState(false);
+  const [stopped, setStopped] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(false);
   const [overflowing, setOverflowing] = useState(false);
   const [edges, setEdges] = useState({ start: true, end: true });
   const categories = ['All', ...genres.filter((genre) => genre !== 'All')];
   const looping = overflowing && !reducedMotion;
+  const held = focused || hovered || stopped;
 
   useEffect(() => {
     const media = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -60,7 +63,7 @@ export function CategorySlider({ genres, selectedGenre, onGenreChange }: Categor
 
   useEffect(() => {
     const rail = railRef.current;
-    if (!rail || focused || !looping) return;
+    if (!rail || held || !looping) return;
     let frame = 0;
     let previous = 0;
     let position = rail.scrollLeft;
@@ -84,7 +87,7 @@ export function CategorySlider({ genres, selectedGenre, onGenreChange }: Categor
       cancelAnimationFrame(frame);
       observer.disconnect();
     };
-  }, [focused, looping]);
+  }, [held, looping]);
 
   const rest = () => { resumeAt.current = performance.now() + 4000; };
 
@@ -95,8 +98,19 @@ export function CategorySlider({ genres, selectedGenre, onGenreChange }: Categor
       onBlurCapture={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) { setFocused(false); rest(); }
       }}>
-      <p className="category-slider-label">Browse by category</p>
+      <div className="flex items-center justify-between gap-4 min-h-[44px]">
+        <p className="category-slider-label">Browse by category</p>
+        {looping && (
+          <button type="button" className="category-motion" onClick={() => setStopped((current) => !current)}
+            aria-label={stopped ? 'Play category movement' : 'Pause category movement'}>
+            {stopped ? <Play size={14} aria-hidden="true" /> : <Pause size={14} aria-hidden="true" />}
+            {stopped ? 'Play' : 'Pause'}
+          </button>
+        )}
+      </div>
       <div className="category-rail" ref={railRef} data-start={!looping && edges.start} data-end={!looping && edges.end}
+        onPointerEnter={(event) => { if (event.pointerType === 'mouse') setHovered(true); }}
+        onPointerLeave={() => setHovered(false)}
         onPointerDown={rest} onWheel={rest}>
         {[false, ...(looping ? [true] : [])].map((duplicate) => (
           <div className="category-group" key={String(duplicate)} ref={duplicate ? undefined : groupRef}

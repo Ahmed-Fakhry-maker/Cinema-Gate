@@ -171,9 +171,20 @@ function CinemaAppShell() {
 
   return (
     <div className="min-h-screen flex flex-col bg-[#0B0D11] text-[#F4F4F5]">
+      <a
+        href="#content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:px-4 focus:py-3 focus:rounded-lg focus:bg-[#E5A00D] focus:text-sm focus:font-semibold focus:text-[#0B0D11]"
+        onClick={(event) => {
+          // Move focus without adding #content to the address.
+          event.preventDefault();
+          document.getElementById('content')?.focus();
+        }}
+      >
+        Skip to content
+      </a>
       <Header activeRoute={activeNav} onNavigate={navigate} />
 
-      <div className="flex-1">
+      <div id="content" tabIndex={-1} className="flex-1 outline-none">
         {route.view === 'watchlist' ? (
           <WatchlistView
             onOpenFilm={openFilm}
@@ -224,23 +235,23 @@ function CinemaAppShell() {
       </div>
 
       <footer className="border-t border-white/10 bg-[#0E1117]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-8 py-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-xs text-[#A1A1AA]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-8 pt-8 pb-24 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-xs text-[#A1A1AA]">
           <div className="flex flex-wrap items-center gap-3">
             <span className="font-display text-base font-bold text-white">Cinema Gate</span>
             <span aria-hidden="true">·</span>
             <span>Film data and imagery provided by TMDB</span>
           </div>
           <div className="flex items-center gap-6">
-            <AppLink href="/" onNavigate={() => navigate('/')} className="hover:text-white transition-colors">
-              Browse
-            </AppLink>
-            <AppLink
-              href="/watchlist"
-              onNavigate={() => navigate('/watchlist')}
-              className="hover:text-white transition-colors"
-            >
-              Watchlist
-            </AppLink>
+            {[['Browse', '/'], ['Top Rated', '/?sort=rating'], ['Watchlist', '/watchlist']].map(([label, path]) => (
+              <AppLink
+                key={path}
+                href={path}
+                onNavigate={() => navigate(path)}
+                className="min-h-[44px] inline-flex items-center hover:text-white transition-colors"
+              >
+                {label}
+              </AppLink>
+            ))}
           </div>
         </div>
       </footer>

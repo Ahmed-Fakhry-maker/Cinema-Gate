@@ -57,7 +57,7 @@ export function FilmTrailer({ videoKey, title }: { videoKey: string; title: stri
           href={`https://www.youtube.com/watch?v=${encodeURIComponent(videoKey)}`}
           target="_blank"
           rel="noopener noreferrer"
-          className="mt-3 inline-block text-sm text-[#F5B82E] hover:underline"
+          className="mt-1 min-h-[44px] inline-flex items-center text-sm text-[#F5B82E] hover:underline"
         >
           Open on YouTube
         </a>

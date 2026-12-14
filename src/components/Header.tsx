@@ -6,6 +6,12 @@ import { AppLink } from './AppLink.tsx';
 
 export type ActiveRoute = 'catalogue' | 'top-rated' | 'watchlist' | 'film' | 'none';
 
+const LINKS: Array<{ label: string; path: string; routes: ActiveRoute[] }> = [
+  { label: 'Browse', path: '/', routes: ['catalogue', 'film'] },
+  { label: 'Top Rated', path: '/?sort=rating', routes: ['top-rated'] },
+  { label: 'Watchlist', path: '/watchlist', routes: ['watchlist'] },
+];
+
 interface HeaderProps {
   activeRoute: ActiveRoute;
   onNavigate: (path: string) => void;
@@ -41,15 +47,16 @@ export function Header({ activeRoute, onNavigate }: HeaderProps) {
   }, []);
 
   return (
-    <header className="sticky top-0 z-30 bg-[#0B0D11]/88 backdrop-blur-md border-b border-white/10">
-      <div className="max-w-7xl mx-auto px-4 sm:px-8 h-16 flex items-center justify-between gap-4 sm:gap-8">
-        {/* Zone 1: Single text element wordmark */}
+    // On phones the logo row (56px) scrolls away and the links stay; keyboard focus brings it back.
+    <header className="sticky -top-14 has-[:focus-visible]:top-0 sm:top-0 z-30 bg-[#0B0D11]/88 backdrop-blur-md border-b border-white/10">
+      <div className="max-w-7xl mx-auto px-4 sm:px-8 sm:h-16 flex flex-wrap sm:flex-nowrap items-center justify-between sm:gap-8">
+        {/* Single text element wordmark */}
         <AppLink
           ref={logoRef}
           href="/"
           onNavigate={() => onNavigate('/')}
           aria-label="Cinema Gate"
-          className="font-display text-xl sm:text-2xl font-bold tracking-tight text-white whitespace-pre shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#E5A00D]"
+          className="font-display text-xl sm:text-2xl font-bold tracking-tight text-white whitespace-pre shrink-0 h-14 sm:h-auto inline-flex items-center focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#E5A00D]"
         >
           <span aria-hidden="true">
             <span className="logo-c inline-block text-[#E5A00D]">C</span>
@@ -59,44 +66,36 @@ export function Header({ activeRoute, onNavigate }: HeaderProps) {
           </span>
         </AppLink>
 
-        {/* Zone 2: Concise single-line text navigation links */}
-        <nav className="flex items-center gap-5 sm:gap-8 text-sm font-medium text-[#A1A1AA]" aria-label="Primary navigation">
-          <AppLink
-            href="/"
-            onNavigate={() => onNavigate('/')}
-            className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors duration-150 ${
-              activeRoute === 'catalogue' || activeRoute === 'film'
-                ? 'text-white border-[#E5A00D]'
-                : 'border-transparent hover:text-white hover:border-white/30'
-            }`}
-          >
-            Browse
-          </AppLink>
-          <AppLink
-            href="/?sort=rating"
-            onNavigate={() => onNavigate('/?sort=rating')}
-            className={`hidden sm:inline-block whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors duration-150 ${
-              activeRoute === 'top-rated'
-                ? 'text-white border-[#E5A00D]'
-                : 'border-transparent hover:text-white hover:border-white/30'
-            }`}
-          >
-            Top Rated
-          </AppLink>
-          <AppLink
-            href="/watchlist"
-            onNavigate={() => onNavigate('/watchlist')}
-            className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors duration-150 ${
-              activeRoute === 'watchlist'
-                ? 'text-white border-[#E5A00D]'
-                : 'border-transparent hover:text-white hover:border-white/30'
-            }`}
-          >
-            Watchlist
-          </AppLink>
+        {/* Navigation links, on their own row on phones */}
+        <nav
+          className="order-last sm:order-none w-full sm:w-auto flex items-center justify-between sm:justify-start gap-5 sm:gap-8 text-sm font-medium text-[#A1A1AA]"
+          aria-label="Primary navigation"
+        >
+          {LINKS.map(({ label, path, routes }) => {
+            const active = routes.includes(activeRoute);
+            return (
+              <AppLink
+                key={path}
+                href={path}
+                onNavigate={() => onNavigate(path)}
+                aria-current={activeRoute === routes[0] ? 'page' : undefined}
+                className="group min-h-[44px] min-w-[44px] flex-1 sm:flex-none inline-flex items-center justify-center whitespace-nowrap"
+              >
+                <span
+                  className={`py-1 border-b-2 transition-colors duration-150 ${
+                    active
+                      ? 'text-white border-[#E5A00D]'
+                      : 'border-transparent group-hover:text-white group-hover:border-white/30'
+                  }`}
+                >
+                  {label}
+                </span>
+              </AppLink>
+            );
+          })}
         </nav>
 
-        {/* Zone 3: Single primary action */}
+        {/* Single primary action */}
         <div className="shrink-0">
           {user ? (
             <AccountMenu user={user} />
@@ -104,7 +103,7 @@ export function Header({ activeRoute, onNavigate }: HeaderProps) {
             <button
               type="button"
               onClick={() => openAuthModal('login')}
-              className="px-4 py-2 text-xs sm:text-sm font-semibold text-[#0B0D11] bg-[#E5A00D] rounded-lg hover:bg-[#F5B82E] transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E5A00D]"
+              className="min-h-[44px] px-4 py-2 text-sm font-semibold text-[#0B0D11] bg-[#E5A00D] rounded-lg hover:bg-[#F5B82E] transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E5A00D]"
             >
               Sign In
             </button>

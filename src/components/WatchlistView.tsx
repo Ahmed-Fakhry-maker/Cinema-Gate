@@ -117,14 +117,14 @@ export function WatchlistView({ onOpenFilm, onBrowseCatalogue, onWatchlistChange
             <button
               type="button"
               onClick={() => openAuthModal('login')}
-              className="px-5 py-2.5 text-sm font-semibold text-[#0B0D11] bg-[#E5A00D] rounded-lg hover:bg-[#F5B82E] transition-colors cursor-pointer"
+              className="min-h-[44px] px-5 py-2.5 text-sm font-semibold text-[#0B0D11] bg-[#E5A00D] rounded-lg hover:bg-[#F5B82E] transition-colors cursor-pointer"
             >
               Sign In
             </button>
             <button
               type="button"
               onClick={() => openAuthModal('signup')}
-              className="px-5 py-2.5 text-sm font-medium text-white bg-[#181C26] border border-white/15 rounded-lg hover:bg-[#222736] transition-colors cursor-pointer"
+              className="min-h-[44px] px-5 py-2.5 text-sm font-medium text-white bg-[#181C26] border border-white/15 rounded-lg hover:bg-[#222736] transition-colors cursor-pointer"
             >
               Create Account
             </button>
@@ -152,7 +152,7 @@ export function WatchlistView({ onOpenFilm, onBrowseCatalogue, onWatchlistChange
           <button
             type="button"
             onClick={onBrowseCatalogue}
-            className="mt-6 inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-[#0B0D11] bg-[#E5A00D] rounded-lg hover:bg-[#F5B82E] transition-colors cursor-pointer"
+            className="mt-6 min-h-[44px] inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-[#0B0D11] bg-[#E5A00D] rounded-lg hover:bg-[#F5B82E] transition-colors cursor-pointer"
           >
             <span>Browse Movies</span>
             <ArrowRight className="w-4 h-4" />
@@ -197,7 +197,7 @@ export function WatchlistView({ onOpenFilm, onBrowseCatalogue, onWatchlistChange
                   </h2>
                 </div>
 
-                <div className="mt-3 pt-2.5 border-t border-white/10 flex items-center justify-between gap-2">
+                <div className="mt-3 pt-1 border-t border-white/10 flex items-center justify-between gap-2">
                   {film.reviewCount > 0 ? (
                     <StarRatingDisplay rating={film.averageRating} reviewCount={film.reviewCount} />
                   ) : film.tmdbRating !== null ? (
@@ -206,7 +206,7 @@ export function WatchlistView({ onOpenFilm, onBrowseCatalogue, onWatchlistChange
                       {film.tmdbRating.toFixed(1)}
                     </span>
                   ) : (
-                    <span className="text-xs text-[#71717A]">Saved</span>
+                    <span className="text-xs text-[#A1A1AA]">Saved</span>
                   )}
 
                   <button
@@ -214,7 +214,7 @@ export function WatchlistView({ onOpenFilm, onBrowseCatalogue, onWatchlistChange
                     disabled={removingSlug === film.slug}
                     aria-label={`Remove ${film.title} from watchlist`}
                     onClick={() => void handleRemove(film)}
-                    className="min-h-[34px] px-2 py-1 text-xs font-medium text-[#FCA5A5] hover:bg-[#7F1D1D]/30 rounded-md inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    className="min-h-[44px] px-2 py-1 text-xs font-medium text-[#FCA5A5] hover:bg-[#7F1D1D]/30 rounded-md inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     <span>{removingSlug === film.slug ? 'Removing...' : 'Remove'}</span>

@@ -61,7 +61,7 @@ export function AccountMenu({ user }: { user: User }) {
         aria-controls={open ? panelId : undefined}
         aria-label={`Account: ${user.name}`}
         onClick={() => setOpen((current) => !current)}
-        className="min-h-[40px] px-3 sm:px-4 inline-flex items-center gap-1.5 text-xs sm:text-sm font-medium text-[#F4F4F5] bg-[#181C26] border border-white/15 rounded-lg hover:bg-[#222736] transition-colors duration-150 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E5A00D]"
+        className="min-h-[44px] px-3 sm:px-4 inline-flex items-center gap-1.5 text-xs sm:text-sm font-medium text-[#F4F4F5] bg-[#181C26] border border-white/15 rounded-lg hover:bg-[#222736] transition-colors duration-150 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E5A00D]"
       >
         <span className="max-w-[5rem] sm:max-w-[9rem] truncate">{user.name.split(' ')[0]}</span>
         <ChevronDown aria-hidden="true" className={`w-4 h-4 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} />
