@@ -11,6 +11,8 @@ export interface VerifiedIdentity {
   name: string | null;
   /** When they last proved who they are, in seconds. Refreshing a token does not change it. */
   authTime?: number;
+  /** The person opened a link sent to this address, or signs in with Google. */
+  emailVerified?: boolean;
 }
 
 export type IdTokenVerifier = (idToken: string) => Promise<VerifiedIdentity>;
@@ -29,6 +31,7 @@ export function createFirebaseVerifier(): IdTokenVerifier {
       email: decoded.email.toLowerCase(),
       name: typeof decoded.name === 'string' ? decoded.name : null,
       authTime: decoded.auth_time,
+      emailVerified: decoded.email_verified === true,
     };
   };
 }
@@ -38,6 +41,7 @@ export interface AuthenticatedRequest extends Request {
   /** Firebase uid from the verified token; keys per-user data stored outside SQLite. */
   firebaseUid?: string;
   authTime?: number;
+  emailVerified?: boolean;
 }
 
 /** Thrown when a Firebase account's email already belongs to a different local account. */
@@ -83,6 +87,7 @@ export function attachAuthUser(db: DatabaseSync | null, verify: IdTokenVerifier)
       authReq.user = resolveUser(identity);
       authReq.firebaseUid = identity.uid;
       authReq.authTime = identity.authTime;
+      authReq.emailVerified = identity.emailVerified;
     } catch (err) {
       if (err instanceof AccountConflictError) {
         res.status(409).json({

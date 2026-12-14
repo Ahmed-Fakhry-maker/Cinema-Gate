@@ -598,6 +598,10 @@ export function createApp(
     const authReq = req as unknown as AuthenticatedRequest;
     const userId = authReq.user!.id;
     const slug = req.params.slug;
+    if (!authReq.emailVerified) {
+      res.status(403).json({ error: 'Please confirm your email address before writing a review.', code: 'EMAIL_NOT_CONFIRMED' });
+      return;
+    }
 
     try {
       const resolved = await ensureFilmRecord(slug);

@@ -6,6 +6,7 @@ import { api } from '../lib/api.ts';
 import { tmdbImage } from '../lib/images.ts';
 import type { FilmDetail } from '../types/cinema.ts';
 import { ConfirmDialog } from './ConfirmDialog.tsx';
+import { ConfirmEmailPrompt } from './ConfirmEmailPrompt.tsx';
 import { FilmPoster } from './FilmPoster.tsx';
 import { FilmTrailer } from './FilmTrailer.tsx';
 import { StarRatingDisplay, StarRatingInput } from './StarRating.tsx';
@@ -29,7 +30,7 @@ function formatDate(dateString: string): string {
 }
 
 export default function FilmDetailView({ slug, backLabel, onBack, onFilmChanged }: FilmDetailViewProps) {
-  const { user, openAuthModal } = useAuth();
+  const { user, emailConfirmed, openAuthModal } = useAuth();
   const showToast = useToast();
   const latestLoad = useRef(0);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
@@ -220,6 +221,19 @@ export default function FilmDetailView({ slug, backLabel, onBack, onFilmChanged 
       </main>
     );
   }
+
+  const feedback = reviewFeedback && (
+    <p
+      role="status"
+      className={`text-sm px-3.5 py-2.5 rounded-lg border ${
+        reviewFeedback.type === 'success'
+          ? 'text-[#86EFAC] bg-[#14532D]/30 border-[#22C55E]/35'
+          : 'text-[#FCA5A5] bg-[#7F1D1D]/30 border-[#EF4444]/35'
+      }`}
+    >
+      {reviewFeedback.text}
+    </p>
+  );
 
   return (
     <main className="pb-16">
@@ -463,7 +477,12 @@ export default function FilmDetailView({ slug, backLabel, onBack, onFilmChanged 
                 )}
               </div>
 
-              {user ? (
+              {user && !emailConfirmed ? (
+                <>
+                  <ConfirmEmailPrompt email={user.email} />
+                  {feedback && <div className="mt-4">{feedback}</div>}
+                </>
+              ) : user ? (
                 <form onSubmit={handleSubmitReview} className="mt-5 space-y-5">
                   <div>
                     <span aria-hidden="true" className="block text-sm font-medium text-[#E4E4E7] mb-1.5">Your Rating</span>
@@ -487,18 +506,7 @@ export default function FilmDetailView({ slug, backLabel, onBack, onFilmChanged 
                     />
                   </div>
 
-                  {reviewFeedback && (
-                    <p
-                      role="status"
-                      className={`text-sm px-3.5 py-2.5 rounded-lg border ${
-                        reviewFeedback.type === 'success'
-                          ? 'text-[#86EFAC] bg-[#14532D]/30 border-[#22C55E]/35'
-                          : 'text-[#FCA5A5] bg-[#7F1D1D]/30 border-[#EF4444]/35'
-                      }`}
-                    >
-                      {reviewFeedback.text}
-                    </p>
-                  )}
+                  {feedback}
 
                   <button
                     type="submit"

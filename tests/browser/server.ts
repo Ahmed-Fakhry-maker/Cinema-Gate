@@ -71,9 +71,9 @@ app.use(createApp(createDatabase(':memory:'), {
   tmdbClient,
   // The browser tests make their own unsigned tokens.
   verifyIdToken: async (token) => {
-    const { sub, email, name, auth_time } = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString()) as
-      { sub: string; email: string; name: string; auth_time: number };
-    return { uid: sub, email, name, authTime: auth_time };
+    const { sub, email, name, auth_time, email_verified } = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString()) as
+      { sub: string; email: string; name: string; auth_time: number; email_verified: boolean };
+    return { uid: sub, email, name, authTime: auth_time, emailVerified: email_verified };
   },
 }));
 app.listen(3300, '127.0.0.1', () => console.log('Browser test site on http://127.0.0.1:3300'));

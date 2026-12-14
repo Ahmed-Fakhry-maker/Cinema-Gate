@@ -91,11 +91,11 @@ function createStubTmdbClient(): TmdbClient {
   };
 }
 
-// Stand-in for Firebase: a token is "uid|email|name", or "uid|email|name|seconds since sign-in"; anything else is rejected like an invalid ID token.
+// Stand-in for Firebase: a token is "uid|email|name", or "uid|email|name|seconds since sign-in|unconfirmed"; anything else is rejected like an invalid ID token.
 const fakeVerifier: IdTokenVerifier = async (token) => {
-  const [uid, email, name, age = '0'] = token.split('|');
+  const [uid, email, name, age = '0', confirmed] = token.split('|');
   if (!uid || !email) throw new Error('invalid token');
-  return { uid, email, name: name || null, authTime: Math.floor(Date.now() / 1000) - Number(age) };
+  return { uid, email, name: name || null, authTime: Math.floor(Date.now() / 1000) - Number(age), emailVerified: confirmed !== 'unconfirmed' };
 };
 const ELENA = 'uid-elena|elena@cinemagate.example|Elena Rostova';
 const MARCUS = 'uid-marcus|marcus@cinemagate.example|Marcus Vance';
@@ -546,6 +546,17 @@ describe('Cinema Gate Core Flows', () => {
     const { film } = (await apiFetch('/api/films/27205')).body as { film: { reviews: Array<{ comment: string }> } };
     assert.ok(!film.reviews.some((item) => item.comment === 'Going away.'));
     assert.deepEqual((await apiFetch('/api/watchlist', { token })).body.watchlist, []);
+  });
+
+  it('takes reviews only from people who confirmed their email, but lets anyone delete theirs', async () => {
+    const token = 'uid-unsure|unsure@cinemagate.example|Unsure';
+    const review = { method: 'PUT', body: JSON.stringify({ rating: 4, comment: 'Pretty good.' }) };
+    const refused = await apiFetch('/api/films/27205/review', { token: `${token}|0|unconfirmed`, ...review });
+    assert.equal(refused.status, 403);
+    assert.equal(refused.body.code, 'EMAIL_NOT_CONFIRMED');
+    assert.equal((await apiFetch('/api/watchlist/27205', { token: `${token}|0|unconfirmed`, method: 'POST' })).status, 201);
+    assert.equal((await apiFetch('/api/films/27205/review', { token, ...review })).status, 200);
+    assert.equal((await apiFetch('/api/films/27205/review', { token: `${token}|0|unconfirmed`, method: 'DELETE' })).status, 200);
   });
 
   it('keeps recommendations private and recomputes them from the latest ratings and watchlist', async () => {

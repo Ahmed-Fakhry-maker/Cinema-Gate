@@ -5,9 +5,10 @@ const PIXEL = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQ
 const json = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url');
 
 /** Keeps every test offline, plays the part of Firebase, and fails on errors a visitor's browser would log. */
-const test = base.extend<{ outside: string[]; site: void }>({
+const test = base.extend<{ outside: string[]; account: { confirmed: boolean }; site: void }>({
   outside: async ({}, use) => { await use([]); },
-  site: [async ({ page, outside }, use, info) => {
+  account: async ({}, use) => { await use({ confirmed: true }); },
+  site: [async ({ page, outside, account }, use, info) => {
     const problems: string[] = [];
     page.on('pageerror', (error) => problems.push(error.message));
     page.on('console', (message) => {
@@ -19,13 +20,17 @@ const test = base.extend<{ outside: string[]; site: void }>({
       const url = route.request().url();
       outside.push(url);
       if (url.startsWith('https://image.tmdb.org/')) return route.fulfill({ contentType: 'image/png', body: PIXEL });
+      const now = Math.floor(Date.now() / 1000);
+      const idToken = `${json({ alg: 'none' })}.${json({ sub: uid, email, name: 'Test Person', email_verified: account.confirmed, auth_time: now, iat: now, exp: now + 3600 })}.x`;
+      if (url.startsWith('https://securetoken.googleapis.com/')) {
+        return route.fulfill({ json: { access_token: idToken, id_token: idToken, refresh_token: 'r', expires_in: '3600', token_type: 'Bearer', user_id: uid } });
+      }
+      if (url.includes('accounts:sendOobCode')) return route.fulfill({ json: { email } });
       if (url.includes('accounts:signInWithPassword')) {
-        const now = Math.floor(Date.now() / 1000);
-        const idToken = `${json({ alg: 'none' })}.${json({ sub: uid, email, name: 'Test Person', auth_time: now, iat: now, exp: now + 3600 })}.x`;
         return route.fulfill({ json: { localId: uid, email, displayName: 'Test Person', idToken, refreshToken: 'r', expiresIn: '3600' } });
       }
       if (url.includes('accounts:lookup')) {
-        return route.fulfill({ json: { users: [{ localId: uid, email, displayName: 'Test Person', providerUserInfo: [{ providerId: 'password', email, rawId: email }] }] } });
+        return route.fulfill({ json: { users: [{ localId: uid, email, emailVerified: account.confirmed, displayName: 'Test Person', providerUserInfo: [{ providerId: 'password', email, rawId: email }] }] } });
       }
       if (url.includes('accounts:delete')) return route.fulfill({ json: {} });
       return route.abort();
@@ -111,6 +116,27 @@ test('a review can be written and deleted', async ({ page }) => {
   await page.getByRole('dialog').getByRole('button', { name: 'Delete Review' }).click();
   await expect(page.getByText('Your review has been removed.')).toBeVisible();
   await expect(page.getByRole('article')).toHaveCount(0);
+});
+
+test('reviews wait until the email address is confirmed', async ({ page, account, outside }) => {
+  account.confirmed = false;
+  await open(page, `/films/${test.info().project.name === 'phone' ? 30 : 31}`);
+  await page.getByRole('main').getByRole('button', { name: 'Sign In' }).click();
+  await signIn(page);
+  await expect(page.getByRole('heading', { name: 'Confirm your email first' })).toBeVisible();
+  await expect(page.getByLabel('Written Review')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Send a New Link' }).click();
+  await expect(page.getByText('Link sent.')).toBeVisible();
+  expect(outside.some((url) => url.includes('accounts:sendOobCode'))).toBe(true);
+  await page.getByRole('button', { name: 'I’ve Confirmed' }).click();
+  await expect(page.getByText('Your address isn’t confirmed yet.')).toBeVisible();
+
+  account.confirmed = true;
+  await page.getByRole('button', { name: 'I’ve Confirmed' }).click();
+  await page.getByRole('radio', { name: '4 stars' }).check();
+  await page.getByLabel('Written Review').fill('Confirmed and happy.');
+  await page.getByRole('button', { name: 'Publish Review' }).click();
+  await expect(page.getByRole('article').getByText('Confirmed and happy.')).toBeVisible();
 });
 
 test('an account can be deleted, along with its reviews', async ({ page, outside }) => {

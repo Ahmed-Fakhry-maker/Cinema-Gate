@@ -6,6 +6,7 @@ import {
   onAuthStateChanged,
   reauthenticateWithCredential,
   reauthenticateWithPopup,
+  sendEmailVerification,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
@@ -23,6 +24,8 @@ export type AuthMode = 'login' | 'signup' | 'reset';
 interface AuthContextValue {
   user: User | null;
   loading: boolean;
+  /** Whether they have shown the email address is theirs. Reviews need this; Google accounts always have it. */
+  emailConfirmed: boolean;
   authModalOpen: boolean;
   authMode: AuthMode;
   openAuthModal: (mode?: AuthMode, onSuccess?: () => void) => void;
@@ -35,6 +38,10 @@ interface AuthContextValue {
   logout: () => Promise<void>;
   /** Emails a link to choose a new password. Never reveals whether the address has an account. */
   resetPassword: (email: string) => Promise<void>;
+  /** Emails a link that confirms the signed-in person's address and leads back to this page. */
+  sendConfirmationEmail: () => Promise<void>;
+  /** Asks Firebase whether the link has been opened since. */
+  checkEmailConfirmed: () => Promise<boolean>;
   /** Confirms who is asking, with their password or (without one) a Google window, then deletes everything. */
   deleteAccount: (password?: string) => Promise<void>;
 }
@@ -78,9 +85,19 @@ function friendlyAuthError(err: unknown): Error {
   return err instanceof Error ? err : new Error('Unable to sign in. Please try again.');
 }
 
+/** Our server reads the answer from the sign-in token, which can lag an hour behind the account. */
+async function refreshConfirmation(): Promise<boolean> {
+  const account = firebaseAuth.currentUser;
+  if (!account?.emailVerified) return false;
+  const { claims } = await account.getIdTokenResult();
+  if (!claims.email_verified) await account.getIdToken(true);
+  return true;
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
+  const [emailConfirmed, setEmailConfirmed] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authMode, setAuthMode] = useState<AuthMode>('login');
   // What to finish once the visitor signs in. Closing the dialog cancels it, even mid-request.
@@ -98,6 +115,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const { user: confirmed } = await api.getMe();
     // Firebase accepted the sign-in but our server did not.
     if (!confirmed) throw new Error('We couldn’t confirm your sign-in. Please try again.');
+    setEmailConfirmed(await refreshConfirmation());
     setUser(confirmed);
   }, []);
 
@@ -154,6 +172,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     pendingCallback.current = null;
   }, []);
 
+  const sendConfirmationEmail = useCallback(async () => {
+    const account = firebaseAuth.currentUser;
+    if (!account) throw new Error('Please sign in first.');
+    try {
+      await sendEmailVerification(account, { url: window.location.origin + window.location.pathname });
+    } catch (err) {
+      throw friendlyAuthError(err);
+    }
+  }, []);
+
+  const checkEmailConfirmed = useCallback(async () => {
+    const account = firebaseAuth.currentUser;
+    if (!account) return false;
+    try {
+      await account.reload();
+      const confirmed = await refreshConfirmation();
+      setEmailConfirmed(confirmed);
+      return confirmed;
+    } catch (err) {
+      throw friendlyAuthError(err);
+    }
+  }, []);
+
   const login = useCallback(
     (email: string, password: string) =>
       finishAuth(async () => {
@@ -178,8 +219,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setAuthMode('login');
         throw new Error('Your account was created, but signing in didn’t finish. Please sign in.');
       }
+      // Not worth failing the sign-up: the review form can send another.
+      await sendConfirmationEmail().then(
+        () => showToast(`Welcome! We sent a link to ${email.trim()} to confirm your address.`),
+        () => undefined,
+      );
     },
-    [finishAuth],
+    [finishAuth, sendConfirmationEmail, showToast],
   );
 
   const loginWithGoogle = useCallback(
@@ -238,6 +284,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       value={{
         user,
         loading,
+        emailConfirmed,
         authModalOpen,
         authMode,
         openAuthModal,
@@ -248,6 +295,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         loginWithGoogle,
         logout,
         resetPassword,
+        sendConfirmationEmail,
+        checkEmailConfirmed,
         deleteAccount,
       }}
     >
