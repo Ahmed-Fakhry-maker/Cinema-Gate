@@ -49,7 +49,7 @@ export default function PrivacyView({ onOpenCookieSettings }: { onOpenCookieSett
       </Section>
 
       <Section title="Services we rely on">
-        <p>Like any website, these see your internet address when your browser or our server contacts them for you:</p>
+        <p>These companies help run the site. Any your browser connects to can see your internet address, as with every website.</p>
         <ul className="list-disc pl-5 space-y-2">
           <li><strong className="text-white">Vercel</strong> runs the website and keeps short-term technical logs.</li>
           <li><strong className="text-white">Google Firebase</strong> handles sign-in and stores accounts, watchlists, and reviews.</li>
