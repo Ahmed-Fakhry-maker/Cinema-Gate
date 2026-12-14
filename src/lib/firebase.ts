@@ -1,12 +1,13 @@
 // Import the functions you need from the SDKs you need
 import { initializeApp } from 'firebase/app';
 import { connectAuthEmulator, getAuth } from 'firebase/auth';
+import { authDomainFor } from './auth-domain.ts';
 
 // Your web app's Firebase configuration
 // For Firebase JS SDK v7.20.0 and later, measurementId is optional
 export const firebaseConfig = {
   apiKey: "AIzaSyDW3cO_wUg43e8ZUUZqy_uB0ylCxw-_OGQ",
-  authDomain: "cinema-gate-a0d5f.firebaseapp.com",
+  authDomain: authDomainFor(window.location.hostname),
   projectId: "cinema-gate-a0d5f",
   storageBucket: "cinema-gate-a0d5f.firebasestorage.app",
   messagingSenderId: "806777671309",
