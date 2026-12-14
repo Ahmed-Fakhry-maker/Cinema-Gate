@@ -253,3 +253,15 @@ test('the privacy page gives an email address that is easy to tap', async ({ pag
   await expect(email).toHaveAttribute('href', `mailto:${await email.innerText()}`);
   expect((await email.boundingBox())!.height).toBeGreaterThanOrEqual(44);
 });
+
+test('the account menu leads to the privacy page', async ({ page }) => {
+  await open(page);
+  await page.getByRole('banner').getByRole('button', { name: 'Sign In' }).click();
+  await signIn(page);
+  const account = page.getByRole('button', { name: 'Account: Test Person' });
+  await account.click();
+  await page.getByRole('banner').getByRole('link', { name: 'Privacy' }).click();
+  await expect(page).toHaveURL('/privacy');
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  await expect(account).toHaveAttribute('aria-expanded', 'false');
+});

@@ -1,4 +1,4 @@
-import { ChevronDown, Flag, KeyRound, LogOut, Trash2 } from 'lucide-react';
+import { ChevronDown, Flag, KeyRound, LogOut, ShieldCheck, Trash2 } from 'lucide-react';
 import { lazy, Suspense, useEffect, useId, useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext.tsx';
 import { useToast } from '../context/ToastContext.tsx';
@@ -109,6 +109,17 @@ export function AccountMenu({ user, onNavigate }: { user: User; onNavigate: (pat
               Change password
             </button>
           )}
+          <AppLink
+            href="/privacy"
+            className={ITEM_CLASS}
+            onNavigate={() => {
+              setOpen(false);
+              onNavigate('/privacy');
+            }}
+          >
+            <ShieldCheck className="w-4 h-4" aria-hidden="true" />
+            Privacy
+          </AppLink>
           <button type="button" className={ITEM_CLASS} onClick={signOut}>
             <LogOut className="w-4 h-4" aria-hidden="true" />
             Sign out
