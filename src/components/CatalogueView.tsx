@@ -1,8 +1,7 @@
-import { AlertCircle, Bookmark, Check, ChevronLeft, ChevronRight, RefreshCw, Search, Star } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { AlertCircle, Bookmark, ChevronLeft, ChevronRight, RefreshCw, Search, Star } from 'lucide-react';
+import { useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { FilmSummary } from '../types/cinema.ts';
-import { tmdbImage } from '../lib/images.ts';
 import { filmPath } from '../lib/routes.ts';
 import { AppLink } from './AppLink.tsx';
 import { FilmPoster } from './FilmPoster.tsx';
@@ -59,31 +58,12 @@ export function CatalogueView({
   onToggleWatchlist,
 }: CatalogueViewProps) {
   const [busySlug, setBusySlug] = useState<string | null>(null);
-  const [heroBackdropFailed, setHeroBackdropFailed] = useState(false);
 
   const safeFilms = Array.isArray(films) ? films : [];
   const cardGenres = useMemo(
     () => new Map(safeFilms.map((film) => [film.slug, getCardGenres(film)])),
     [safeFilms],
   );
-
-  const featuredFilm = useMemo(() => {
-    if (page !== 1 || selectedGenre !== 'All' || searchQuery.trim() !== '' || safeFilms.length === 0) {
-      return null;
-    }
-    return safeFilms.find((f) => Boolean(f.backdropUrl)) ?? safeFilms[0];
-  }, [safeFilms, page, selectedGenre, searchQuery]);
-
-  useEffect(() => {
-    setHeroBackdropFailed(false);
-  }, [featuredFilm?.backdropUrl]);
-
-  const showFeatured = featuredFilm !== null && !loading && !error;
-  // The page's main heading is the featured film when there is one, otherwise the list's own.
-  const ListHeading = showFeatured ? 'h2' : 'h1';
-
-  // Keep the spotlight title in the catalogue so every full page fills its rows.
-  const gridFilms = safeFilms;
 
   const handleWatchlistClick = async (film: FilmSummary) => {
     setBusySlug(film.slug);
@@ -96,115 +76,13 @@ export function CatalogueView({
 
   return (
     <main className="pb-16">
-      {/* Full-Bleed Backdrop Spotlight */}
-      {showFeatured && (
-        <section className="relative overflow-hidden border-b border-white/10 bg-[#0B0D11]">
-          {featuredFilm.backdropUrl && !heroBackdropFailed ? (
-            <picture>
-              <source media="(max-width: 767px)" srcSet={tmdbImage(featuredFilm.backdropUrl, 'w780')} />
-              <img
-                src={featuredFilm.backdropUrl}
-                alt={`${featuredFilm.title} film backdrop`}
-                fetchPriority="high"
-                referrerPolicy="no-referrer"
-                onError={() => setHeroBackdropFailed(true)}
-                className="absolute inset-0 w-full h-full object-cover object-center opacity-55"
-              />
-            </picture>
-          ) : (
-            <div className="absolute inset-0 bg-gradient-to-br from-[#181D29] via-[#0E1118] to-[#0B0D11]" />
-          )}
-
-          {/* Measured directional scrims for >=4.5:1 text contrast */}
-          <div className="absolute inset-0 bg-gradient-to-t from-[#0B0D11] via-[#0B0D11]/65 to-[#0B0D11]/30" />
-          <div className="absolute inset-0 bg-gradient-to-r from-[#0B0D11]/95 via-[#0B0D11]/70 to-transparent" />
-
-          <div className="relative max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-16 lg:py-20 grid grid-cols-1 lg:grid-cols-12 gap-8 items-end">
-            <div className="lg:col-span-8">
-              <div className="flex flex-wrap items-center gap-2 text-xs uppercase tracking-widest text-[#D4D4D8] font-medium">
-                <span className="text-[#E5A00D]">Featured</span>
-                <span aria-hidden="true">·</span>
-                <span className="font-mono tabular-nums">{featuredFilm.releaseYear || 'TBA'}</span>
-                <span aria-hidden="true">·</span>
-                <span>{(featuredFilm.genres ?? [featuredFilm.genre]).slice(0, 2).join(' / ')}</span>
-                {featuredFilm.tmdbRating !== null && (
-                  <>
-                    <span aria-hidden="true">·</span>
-                    <span className="inline-flex items-center gap-1 font-mono tabular-nums text-[#F4F4F5]">
-                      <Star className="w-3.5 h-3.5 fill-[#E5A00D] text-[#E5A00D]" />
-                      {featuredFilm.tmdbRating.toFixed(1)} TMDB
-                    </span>
-                  </>
-                )}
-              </div>
-
-              <h1 className="font-display text-4xl sm:text-5xl lg:text-6xl font-bold tracking-tight text-white mt-3">
-                {featuredFilm.title}
-              </h1>
-
-              <p className="mt-4 text-sm sm:text-base text-[#D4D4D8] leading-relaxed max-w-2xl line-clamp-3">
-                {featuredFilm.plotBrief}
-              </p>
-
-              <div className="mt-6 flex flex-wrap items-center gap-3">
-                <AppLink
-                  href={filmPath(featuredFilm.slug)}
-                  onNavigate={() => onOpenFilm(featuredFilm.slug)}
-                  className="min-h-[44px] inline-flex items-center px-5 py-2.5 text-sm font-semibold text-[#0B0D11] bg-[#E5A00D] rounded-lg hover:bg-[#F5B82E] transition-colors duration-150 whitespace-nowrap"
-                >
-                  Explore Film
-                </AppLink>
-                <button
-                  type="button"
-                  disabled={busySlug === featuredFilm.slug}
-                  onClick={() => void handleWatchlistClick(featuredFilm)}
-                  className={`min-h-[44px] px-4 py-2.5 text-sm font-medium rounded-lg border inline-flex items-center gap-2 transition-colors duration-150 whitespace-nowrap cursor-pointer ${
-                    featuredFilm.inWatchlist
-                      ? 'bg-[#E5A00D]/15 border-[#E5A00D]/50 text-[#F5B82E]'
-                      : 'bg-[#131720]/85 border-white/20 text-white hover:border-white/50'
-                  }`}
-                >
-                  {featuredFilm.inWatchlist ? (
-                    <>
-                      <Check className="w-4 h-4" />
-                      <span>In Watchlist</span>
-                    </>
-                  ) : (
-                    <>
-                      <Bookmark className="w-4 h-4" />
-                      <span>Add to Watchlist</span>
-                    </>
-                  )}
-                </button>
-              </div>
-            </div>
-
-            <div className="hidden lg:block lg:col-span-4">
-              <AppLink
-                href={filmPath(featuredFilm.slug)}
-                onNavigate={() => onOpenFilm(featuredFilm.slug)}
-                tabIndex={-1}
-                aria-hidden="true"
-                className="group block w-56 ml-auto"
-              >
-                <FilmPoster
-                  posterUrl={featuredFilm.posterUrl}
-                  title={featuredFilm.title}
-                  releaseYear={featuredFilm.releaseYear}
-                />
-              </AppLink>
-            </div>
-          </div>
-        </section>
-      )}
-
       <div className="max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8 pt-8 sm:pt-10">
         {recommendations}
         {/* Filter, Search, and Sort Toolbar */}
         <section className="pb-6 border-b border-white/10 flex flex-col gap-4">
           <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
             <div>
-              <ListHeading className="font-display text-2xl sm:text-3xl font-semibold text-white">
+              <h1 className="font-display text-2xl sm:text-3xl font-semibold text-white">
                 {searchQuery.trim()
                   ? `Results for “${searchQuery.trim()}”`
                   : selectedGenre !== 'All'
@@ -212,9 +90,9 @@ export function CatalogueView({
                     : sortBy === 'rating'
                       ? 'Top Rated Movies'
                       : 'Popular Movies'}
-              </ListHeading>
+              </h1>
               <p className="mt-2 text-sm text-[#A1A1AA]">
-                Films with at least {CATALOGUE_MIN_VOTES} TMDB votes.
+                Choose a film to read its reviews or add yours. Shows films with at least {CATALOGUE_MIN_VOTES} TMDB votes.
               </p>
             </div>
 
@@ -268,9 +146,9 @@ export function CatalogueView({
           ) : error ? (
             <div className="py-12 px-6 sm:px-10 bg-[#131720] border border-white/10 rounded-xl max-w-2xl mx-auto text-center">
               <AlertCircle className="w-9 h-9 text-[#E5A00D] mx-auto mb-3" strokeWidth={1.75} />
-              <h3 className="font-display text-2xl font-semibold text-white">
+              <h2 className="font-display text-2xl font-semibold text-white">
                 Unable to Load Movies
-              </h3>
+              </h2>
               <p className="text-sm sm:text-base text-[#A1A1AA] mt-2 leading-relaxed">{error}</p>
               <button
                 type="button"
@@ -281,9 +159,9 @@ export function CatalogueView({
                 <span>Try Again</span>
               </button>
             </div>
-          ) : gridFilms.length === 0 && !featuredFilm ? (
+          ) : safeFilms.length === 0 ? (
             <div className="py-16 px-6 text-center bg-[#131720] border border-white/10 rounded-xl">
-              <h3 className="font-display text-2xl font-semibold text-white">No matching movies</h3>
+              <h2 className="font-display text-2xl font-semibold text-white">No matching movies</h2>
               <p className="text-sm text-[#A1A1AA] mt-2">
                 Check the spelling, try another title, or reset your filters.
               </p>
@@ -298,7 +176,7 @@ export function CatalogueView({
           ) : (
             <>
               <div className="film-grid" aria-label="Movies">
-                {gridFilms.map((film) => (
+                {safeFilms.map((film) => (
                   <article key={film.tmdbId} className="group min-w-0 flex flex-col">
                     {/* The title below is the same link, so keyboards and screen readers get it once. */}
                     <AppLink
@@ -337,7 +215,7 @@ export function CatalogueView({
                           ))}
                         </div>
 
-                        <h3 className="font-display text-lg font-semibold text-[#F4F4F5] mt-1 leading-snug line-clamp-2">
+                        <h2 className="font-display text-lg font-semibold text-[#F4F4F5] mt-1 leading-snug line-clamp-2">
                           <AppLink
                             href={filmPath(film.slug)}
                             onNavigate={() => onOpenFilm(film.slug)}
@@ -345,7 +223,7 @@ export function CatalogueView({
                           >
                             {film.title}
                           </AppLink>
-                        </h3>
+                        </h2>
                       </div>
 
                       <div className="mt-3 pt-1 border-t border-white/10 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
@@ -370,23 +248,11 @@ export function CatalogueView({
                               ? `Remove ${film.title} from watchlist`
                               : `Add ${film.title} to watchlist`
                           }
-                          className={`min-h-[44px] px-2 py-1 text-xs font-medium rounded-md inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                            film.inWatchlist
-                              ? 'text-[#F5B82E] bg-[#E5A00D]/15 hover:bg-[#E5A00D]/25'
-                              : 'text-[#A1A1AA] hover:text-white hover:bg-white/10'
+                          className={`-mr-2.5 w-11 h-11 rounded-md inline-flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
+                            film.inWatchlist ? 'text-[#F5B82E] hover:bg-[#E5A00D]/15' : 'text-[#A1A1AA] hover:text-white hover:bg-white/10'
                           }`}
                         >
-                          {film.inWatchlist ? (
-                            <>
-                              <Check className="w-3.5 h-3.5" />
-                              <span>Saved</span>
-                            </>
-                          ) : (
-                            <>
-                              <Bookmark className="w-3.5 h-3.5" />
-                              <span>Save</span>
-                            </>
-                          )}
+                          <Bookmark className={`w-4 h-4 ${film.inWatchlist ? 'fill-current' : ''}`} aria-hidden="true" />
                         </button>
                       </div>
                     </div>

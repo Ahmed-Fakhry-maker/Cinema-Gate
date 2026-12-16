@@ -116,6 +116,7 @@ interface TmdbMovieListResponse {
 
 interface TmdbRawMovieDetail {
   id: number;
+  adult?: boolean;
   title?: string;
   tagline?: string | null;
   overview?: string;
@@ -534,6 +535,9 @@ export function createTmdbClient(options?: {
         append_to_response: 'credits,videos',
       }),
     ]);
+
+    // Lists and search leave these out. A direct address, and so a review on the home page, must not bring them back.
+    if (detail.adult) throw new TmdbApiError('TMDB_NOT_FOUND', 404, 'The requested movie was not found on TMDB.');
 
     const genresList = (detail.genres ?? []).map((g) => g.name).filter(Boolean);
     const directors = (detail.credits?.crew ?? [])

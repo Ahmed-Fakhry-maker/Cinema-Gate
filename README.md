@@ -1,6 +1,6 @@
 # Cinema Gate
 
-A sleek, full-stack movie browsing website powered by The Movie Database (TMDB) API, complete with movie details, member ratings and reviews, and a personal watchlist.
+A film review website. Members rate and review films, and everyone can read what they wrote. Film details come from The Movie Database (TMDB) API.
 
 ## Stack
 
@@ -65,7 +65,13 @@ Requires Node.js 24 LTS.
    npm start
    ```
 
+## Home page
+
+`/` shows the latest reviews (the newest one for each of up to six films), the most reviewed films, and the top rated films on TMDB. `GET /api/home` is the same for everyone and cached for ten minutes per server instance; a review saved or removed on that instance refreshes it at once. If reviews or TMDB are unavailable, the page shows the other part.
+
 ## Catalogue
+
+The list of films is at `/browse`. Old addresses such as `/?genre=Drama` lead there.
 
 Browse films with at least **500 TMDB votes**. Every genre and sort option uses this same catalogue, keeping all matching pages accessible and page counts specific to the selected genre. Pages contain up to 60 films. Search uses TMDB's title search, so accents, hyphens, alternative titles, and a trailing year (“godfather 1972”) all work. Results are limited to the same 500-vote catalogue and come from TMDB's first 200 matches, best match first, so very common words do not list every film containing them. The selected genre is applied before pagination, and results are cached for five minutes.
 

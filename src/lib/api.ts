@@ -1,6 +1,6 @@
 import { firebaseAuth } from './firebase.ts';
 import type {
-  FilmChatResponse, FilmDetail, FilmRecommendation, FilmSummary, ReportedReview, ReportReason, ReviewItem, User, WatchlistEntry,
+  FilmChatResponse, FilmDetail, FilmRecommendation, FilmSummary, HomeResponse, ReportedReview, ReportReason, ReviewItem, User, WatchlistEntry,
 } from '../types/cinema.ts';
 
 export class ApiError extends Error {
@@ -45,6 +45,7 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  getHome: () => request<HomeResponse>('/api/home'),
   chat: (message: string, signal: AbortSignal) =>
     request<FilmChatResponse>(`/api/chat?${new URLSearchParams({ message })}`, { signal }),
   getMe: () => request<{ user: User | null }>('/api/auth/me'),

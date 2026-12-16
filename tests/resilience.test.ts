@@ -24,7 +24,7 @@ type Mode = 'ok' | 'fails' | 'hangs';
 
 /** Storage whose health can be switched while the server runs. */
 function flakyStorage() {
-  const state = { mode: 'ok' as Mode, summaryReads: 0 };
+  const state = { mode: 'ok' as Mode, summaryReads: 0, homeReads: 0 };
   const respond = async <T>(value: T): Promise<T> => {
     if (state.mode === 'hangs') return new Promise<T>(() => undefined);
     // The code Firestore reports when the free daily quota runs out.
@@ -33,6 +33,13 @@ function flakyStorage() {
   };
   const summary = { averageRating: 4, reviewCount: 2 };
   const reviewStore: ReviewStore = {
+    getHighlights: () => {
+      state.homeReads++;
+      return respond({
+        latest: [{ id: '550:a', filmKey: 550, title: 'Fight Club', rating: 4, comment: 'Loud.', updatedAt: '2026-12-01T10:00:00.000Z', authorName: 'Elena' }],
+        mostReviewed: [{ filmKey: 550, title: 'Fight Club', ...summary }],
+      });
+    },
     getFilmReviews: () => respond({ ...summary, reviews: [], nextCursor: null, ratingCounts: countRatings([3, 5]), userReview: null }),
     listPage: () => respond({ reviews: [], nextCursor: null }),
     listRatedFilms: () => respond([]),
@@ -119,6 +126,47 @@ test('member ratings are cached, survive an outage, and refresh after a review c
     assert.equal((await get('/api/films/550/review', { method: 'DELETE', ...signedIn })).status, 200);
     await get('/api/films');
     assert.equal(state.summaryReads, 2);
+  });
+});
+
+test('the home page is cached, keeps its charts during a storage outage, and refreshes after a review changes', async (t) => {
+  t.mock.method(console, 'error', () => undefined);
+  const { state, ...stores } = flakyStorage();
+  state.mode = 'fails';
+  await withApp(stores, async (get) => {
+    const outage = await get('/api/home');
+    assert.equal(outage.status, 200);
+    assert.equal(outage.body.reviewsUnavailable, true);
+    assert.equal(outage.body.topRated[0].title, 'Fight Club');
+
+    state.mode = 'ok';
+    await pause(80);
+    state.homeReads = 0;
+    for (let index = 0; index < 4; index++) {
+      const { body } = await get('/api/home');
+      assert.equal(body.reviewsUnavailable, false);
+      assert.equal(body.latestReviews[0].film.releaseYear, 1999);
+      assert.equal(body.mostReviewed[0].reviewCount, 2);
+    }
+    assert.equal(state.homeReads, 1);
+    assert.equal((await get('/api/films/550/review', { method: 'DELETE', ...signedIn })).status, 200);
+    await get('/api/home');
+    assert.equal(state.homeReads, 2);
+  });
+});
+
+test('the home page shows reviews when TMDB is down, and says so when there is nothing to show', async (t) => {
+  t.mock.method(console, 'error', () => undefined);
+  const { state, ...stores } = flakyStorage();
+  const down = async () => { throw new TmdbApiError('TMDB_REQUEST_FAILED', 502, 'Down.'); };
+  await withApp({ ...stores, tmdbClient: { ...tmdbClient, browseMovies: down, getMovieDetail: down } }, async (get) => {
+    const { status, body } = await get('/api/home');
+    assert.equal(status, 200);
+    assert.deepEqual(body.topRated, []);
+    assert.deepEqual(body.latestReviews[0].film, { tmdbId: 550, slug: '550', title: 'Fight Club', releaseYear: 0, posterUrl: '' });
+    state.mode = 'fails';
+    await pause(80);
+    assert.equal((await get('/api/home')).status, 502);
   });
 });
 

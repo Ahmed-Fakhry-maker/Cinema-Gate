@@ -41,6 +41,14 @@ export default function FilmChatbot({ genres, onOpenFilm }: {
 
   useEffect(() => () => controller.current?.abort(), []);
 
+  // Pages without the film list don't know the categories yet. The chat's own help answer names them.
+  useEffect(() => {
+    if (!open || availableGenres.length) return;
+    const request = new AbortController();
+    api.chat('help', request.signal).then(({ genres }) => setChatGenres(genres)).catch(() => undefined);
+    return () => request.abort();
+  }, [open, availableGenres.length]);
+
   // On phones the button covers films, so it steps aside while scrolling down and returns on the way up.
   useEffect(() => {
     let last = window.scrollY;

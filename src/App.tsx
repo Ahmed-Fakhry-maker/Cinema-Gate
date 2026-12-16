@@ -4,6 +4,7 @@ import { AnalyticsBanner } from './components/AnalyticsBanner.tsx';
 import { CatalogueView } from './components/CatalogueView.tsx';
 import { AppLink } from './components/AppLink.tsx';
 import FilmDetailView from './components/FilmDetailView.tsx';
+import { HomeView } from './components/HomeView.tsx';
 import { Header, type ActiveRoute } from './components/Header.tsx';
 import { NotFoundView } from './components/NotFoundView.tsx';
 import { Recommendations } from './components/Recommendations.tsx';
@@ -31,6 +32,9 @@ function CinemaAppShell() {
   const { entry, navigate } = useNavigation();
   const route = parseRoute(entry.pathname);
   const onCatalogue = route.view === 'catalogue';
+  // The list of films loads on the first visit to it, and stays up to date from then on.
+  const catalogueOpened = useRef(false);
+  if (onCatalogue) catalogueOpened.current = true;
 
   // Filters live in the address. Other pages keep the last ones, so the list is intact on return.
   const lastQuery = useRef<CatalogueQuery>(parseCatalogueQuery(''));
@@ -104,18 +108,19 @@ function CinemaAppShell() {
   useScrollRestoration(entry, !onCatalogue || (!loading && loadedPath === cataloguePath(query)));
 
   useEffect(() => {
-    if (authLoading) return;
+    if (authLoading || !catalogueOpened.current) return;
     void fetchCatalogue();
     return () => { catalogueRequest.current++; };
-  }, [fetchCatalogue, authLoading, user?.id]);
+  }, [fetchCatalogue, authLoading, user?.id, catalogueOpened.current]);
 
   const handleFilmChanged = () => {
     setRecommendationRevision((revision) => revision + 1);
-    void fetchCatalogue();
+    if (catalogueOpened.current) void fetchCatalogue();
   };
 
   const openFilm = (slug: string) => {
-    navigate(filmPath(slug), { from: route.view === 'catalogue' || route.view === 'watchlist' ? route.view : undefined });
+    const from = route.view === 'home' || route.view === 'catalogue' || route.view === 'watchlist' ? route.view : undefined;
+    navigate(filmPath(slug), { from });
   };
 
   const closeFilm = () => {
@@ -130,13 +135,13 @@ function CinemaAppShell() {
   // Extras wait until the films and their first images are in, so they don't slow them down.
   const [settled, setSettled] = useState(false);
   useEffect(() => {
-    if (loading || settled) return;
+    if ((onCatalogue && loading) || settled) return;
     const timer = setTimeout(() => {
       setSettled(true);
       void loadAuthDialog().catch(() => {});
     }, 1500);
     return () => clearTimeout(timer);
-  }, [loading, settled]);
+  }, [onCatalogue, loading, settled]);
 
   const [analyticsBanner, setAnalyticsBanner] = useState<'hidden' | 'first' | 'reopened'>(
     () => (savedAnalyticsChoice() ? 'hidden' : 'first'),
@@ -150,10 +155,10 @@ function CinemaAppShell() {
     : route.view === 'privacy' ? 'Privacy'
     : moderating ? 'Reported Reviews'
     : route.view === 'not-found' ? 'Page not found'
-    : route.view === 'catalogue' ? catalogueTitle : '';
+    : route.view === 'catalogue' ? catalogueTitle || 'Browse Films' : '';
   useEffect(() => {
     // Film pages set their own title once the film loads.
-    document.title = pageTitle ? `${pageTitle} – Cinema Gate` : 'Cinema Gate';
+    document.title = pageTitle ? `${pageTitle} – Cinema Gate` : 'Cinema Gate – Film Reviews and Ratings';
   }, [pageTitle, entry.pathname]);
 
   const handleToggleWatchlist = useCallback(
@@ -193,7 +198,8 @@ function CinemaAppShell() {
   );
 
   let activeNav: ActiveRoute = 'catalogue';
-  if (route.view === 'watchlist') activeNav = 'watchlist';
+  if (route.view === 'home') activeNav = 'home';
+  else if (route.view === 'watchlist') activeNav = 'watchlist';
   else if (route.view === 'film') activeNav = 'film';
   else if (route.view !== 'catalogue') activeNav = 'none';
   else if (sortBy === 'rating') activeNav = 'top-rated';
@@ -215,17 +221,19 @@ function CinemaAppShell() {
 
       <div id="content" tabIndex={-1} className="flex-1 outline-none">
         <Suspense fallback={<div className="min-h-screen" aria-busy="true" />}>
-        {route.view === 'watchlist' ? (
+        {route.view === 'home' ? (
+          <HomeView onNavigate={navigate} onOpenFilm={openFilm} />
+        ) : route.view === 'watchlist' ? (
           <WatchlistView
             onOpenFilm={openFilm}
-            onBrowseCatalogue={() => navigate('/')}
+            onBrowseCatalogue={() => navigate('/browse')}
             onWatchlistChanged={handleFilmChanged}
           />
         ) : route.view === 'film' ? (
           <FilmDetailView
             key={route.slug}
             slug={route.slug}
-            backLabel={entry.from === 'watchlist' ? 'Back to Watchlist' : 'Back to Browse'}
+            backLabel={entry.from === 'watchlist' ? 'Back to Watchlist' : entry.from === 'home' ? 'Back to Home' : 'Back to Browse'}
             onBack={closeFilm}
             onFilmChanged={handleFilmChanged}
           />
@@ -236,7 +244,7 @@ function CinemaAppShell() {
         ) : route.view === 'moderation' && authLoading ? (
           <div className="min-h-screen" aria-busy="true" />
         ) : route.view === 'not-found' || route.view === 'moderation' ? (
-          <NotFoundView onBrowse={() => navigate('/')} />
+          <NotFoundView onBrowse={() => navigate('/browse')} />
         ) : (
           <CatalogueView
             films={films}
@@ -262,7 +270,7 @@ function CinemaAppShell() {
             onSearchChange={(text) => setDraft({ entry, text })}
             onSortChange={(sort) => updateQuery({ sort })}
             onPageChange={(nextPage) => updateQuery({ page: nextPage }, { scroll: true })}
-            onResetFilters={() => navigate('/', { scroll: false })}
+            onResetFilters={() => navigate('/browse', { scroll: false })}
             onRetry={() => void fetchCatalogue()}
             onOpenFilm={openFilm}
             onToggleWatchlist={handleToggleWatchlist}
@@ -288,7 +296,7 @@ function CinemaAppShell() {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-x-6">
-            {[['Browse', '/'], ['Top Rated', '/?sort=rating'], ['Watchlist', '/watchlist'], ['Privacy', '/privacy']].map(([label, path]) => (
+            {[['Home', '/'], ['Browse', '/browse'], ['Top Rated', '/browse?sort=rating'], ['Watchlist', '/watchlist'], ['Privacy', '/privacy']].map(([label, path]) => (
               <AppLink
                 key={path}
                 href={path}

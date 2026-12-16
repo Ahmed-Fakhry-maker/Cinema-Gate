@@ -30,7 +30,7 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { failed: 
             href="/"
             className="min-h-[44px] px-5 inline-flex items-center text-sm font-medium text-white bg-[#181C26] border border-white/15 rounded-lg hover:bg-[#222736] transition-colors"
           >
-            Browse Movies
+            Go to Home
           </a>
         </div>
       </main>

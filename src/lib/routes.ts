@@ -8,6 +8,7 @@ export interface CatalogueQuery {
 }
 
 export type Route =
+  | { view: 'home' }
   | { view: 'catalogue' }
   | { view: 'watchlist' }
   | { view: 'privacy' }
@@ -17,7 +18,8 @@ export type Route =
 
 export function parseRoute(pathname: string): Route {
   const path = pathname.replace(/\/+$/, '') || '/';
-  if (path === '/') return { view: 'catalogue' };
+  if (path === '/') return { view: 'home' };
+  if (path === '/browse') return { view: 'catalogue' };
   if (path === '/watchlist') return { view: 'watchlist' };
   if (path === '/privacy') return { view: 'privacy' };
   if (path === '/moderation') return { view: 'moderation' };
@@ -49,7 +51,13 @@ export function parseCatalogueQuery(search: string): CatalogueQuery {
   };
 }
 
-/** The address for a set of filters. Defaults are left out, so the plain catalogue stays "/". */
+/** The list of films used to be the home page. Returns the new address for an old link with filters, or null. */
+export function movedPath(pathname: string, search: string): string | null {
+  const params = new URLSearchParams(search);
+  return pathname === '/' && ['q', 'genre', 'sort', 'page'].some((name) => params.has(name)) ? `/browse${search}` : null;
+}
+
+/** The address for a set of filters. Defaults are left out, so the plain catalogue stays "/browse". */
 export function cataloguePath({ genre, q, sort, page }: CatalogueQuery): string {
   const params = new URLSearchParams();
   if (q) params.set('q', q);
@@ -57,5 +65,5 @@ export function cataloguePath({ genre, q, sort, page }: CatalogueQuery): string 
   if (sort !== 'popular') params.set('sort', sort);
   if (page > 1) params.set('page', String(page));
   const search = params.toString();
-  return search ? `/?${search}` : '/';
+  return search ? `/browse?${search}` : '/browse';
 }

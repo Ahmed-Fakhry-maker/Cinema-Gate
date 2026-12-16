@@ -3,11 +3,12 @@ import { useAuth } from '../context/AuthContext.tsx';
 import { AccountMenu } from './AccountMenu.tsx';
 import { AppLink } from './AppLink.tsx';
 
-export type ActiveRoute = 'catalogue' | 'top-rated' | 'watchlist' | 'film' | 'none';
+export type ActiveRoute = 'home' | 'catalogue' | 'top-rated' | 'watchlist' | 'film' | 'none';
 
 const LINKS: Array<{ label: string; path: string; routes: ActiveRoute[] }> = [
-  { label: 'Browse', path: '/', routes: ['catalogue', 'film'] },
-  { label: 'Top Rated', path: '/?sort=rating', routes: ['top-rated'] },
+  { label: 'Home', path: '/', routes: ['home'] },
+  { label: 'Browse', path: '/browse', routes: ['catalogue', 'film'] },
+  { label: 'Top Rated', path: '/browse?sort=rating', routes: ['top-rated'] },
   { label: 'Watchlist', path: '/watchlist', routes: ['watchlist'] },
 ];
 

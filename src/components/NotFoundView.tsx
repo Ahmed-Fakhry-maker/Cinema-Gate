@@ -9,7 +9,7 @@ export function NotFoundView({ onBrowse }: { onBrowse: () => void }) {
         This address doesn’t match anything on Cinema Gate. Check it for typos, or browse the films instead.
       </p>
       <AppLink
-        href="/"
+        href="/browse"
         onNavigate={onBrowse}
         className="mt-8 min-h-[44px] px-5 inline-flex items-center text-sm font-semibold text-[#0B0D11] bg-[#E5A00D] rounded-lg hover:bg-[#F5B82E] transition-colors"
       >
