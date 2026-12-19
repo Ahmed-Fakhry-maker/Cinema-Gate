@@ -1,7 +1,9 @@
 import type { Firestore } from 'firebase-admin/firestore';
 import type { DatabaseSync } from 'node:sqlite';
 import type { ReportedReview, ReportReason, ReviewItem } from '../types/cinema.ts';
-import { authorKey, reportRef, toReview, type StoredReview } from './reviews.ts';
+import { authorKey, parseReviewId, reportRef, toReview, type StoredReview } from './reviews.ts';
+
+export { parseReviewId };
 
 const LIST_LIMIT = 50;
 
@@ -20,12 +22,6 @@ export interface ReportStore {
 }
 
 type StoredReport = { tmdbId: number; authorId: string; reasons: ReportedReview['reasons']; lastReportedAt: string };
-
-/** Splits a Firestore review id, "550:<author>". */
-export function parseReviewId(id: string): { tmdbId: number; authorId: string } | null {
-  const match = id.match(/^([1-9]\d{0,9}):([a-f0-9]{64})$/);
-  return match ? { tmdbId: Number(match[1]), authorId: match[2] } : null;
-}
 
 /**
  * Counts live at reports/{film}_{author}. Who reported is kept apart, at users/{uid}/reports, so a
@@ -110,7 +106,9 @@ export function createSqliteReportStore(db: DatabaseSync): ReportStore {
     },
     async list() {
       const rows = db.prepare(`
-        SELECT r.id, r.film_id, r.rating, r.comment, r.created_at, r.updated_at, u.id AS author_id, u.name AS author_name,
+        SELECT r.id, r.film_id, r.rating, r.headline, r.comment, r.spoiler, r.created_at, r.updated_at,
+               u.id AS author_id, u.name AS author_name,
+               (SELECT COUNT(*) FROM review_votes v WHERE v.review_id = r.id) AS helpful,
                f.title, f.slug, p.reason, COUNT(*) AS count, MAX(p.created_at) AS last_reported_at
         FROM review_reports p
         JOIN reviews r ON r.id = p.review_id
@@ -120,7 +118,8 @@ export function createSqliteReportStore(db: DatabaseSync): ReportStore {
         GROUP BY r.id, p.reason
         ORDER BY last_reported_at DESC
       `).all() as unknown as Array<{
-        id: number; film_id: number; rating: number; comment: string; created_at: string; updated_at: string;
+        id: number; film_id: number; rating: number; headline: string; comment: string; spoiler: number; helpful: number;
+        created_at: string; updated_at: string;
         author_id: number; author_name: string; title: string; slug: string;
         reason: ReportReason; count: number; last_reported_at: string;
       }>;
@@ -132,7 +131,10 @@ export function createSqliteReportStore(db: DatabaseSync): ReportStore {
             id: row.id,
             filmId: row.film_id,
             rating: row.rating,
+            headline: row.headline,
             comment: row.comment,
+            spoiler: Boolean(row.spoiler),
+            helpful: Number(row.helpful),
             createdAt: row.created_at,
             updatedAt: row.updated_at,
             author: { id: row.author_id, name: row.author_name },

@@ -11,12 +11,13 @@ import {
 import { upsertFilmFromTmdb } from './db.ts';
 import { createFilmChat } from './film-chat.ts';
 import { createHome } from './home.ts';
+import { createLocalReviews } from './local-reviews.ts';
 import { limitPerMinute } from './rate-limit.ts';
 import { createSqliteReportStore, parseReviewId, type ReportStore } from './reports.ts';
 import { createOptionalReader, withTimeout } from './resilience.ts';
 import {
-  countRatings, encodeCursor, parseCursor, REVIEW_PAGE_SIZE, summarizeRatings,
-  type FilmReviews, type RatingSummary, type ReviewCursor, type ReviewPage, type ReviewStore,
+  emptyCounts, HEADLINE_MAX_LENGTH, isRating, parseCursor, parseSort,
+  type RatingSummary, type ReviewStore, type VoteResult,
 } from './reviews.ts';
 import { createAutoWatchlistStore, type WatchlistStore } from './watchlist.ts';
 import { createTmdbClient, TmdbApiError, type TmdbClient, type TmdbMovieRecord } from './tmdb.ts';
@@ -82,30 +83,6 @@ interface StoredFilmRow {
   tmdb_vote_count: number;
   average_rating: number | null;
   review_count: number;
-}
-
-interface LocalReviewRow {
-  id: number;
-  film_id: number;
-  rating: number;
-  comment: string;
-  created_at: string;
-  updated_at: string;
-  author_id: number;
-  author_name: string;
-}
-
-function mapLocalReview(row: LocalReviewRow, isOwner: boolean): ReviewItem {
-  return {
-    id: row.id,
-    filmId: row.film_id,
-    rating: row.rating,
-    comment: row.comment,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-    author: { id: row.author_id, name: row.author_name },
-    isOwner,
-  };
 }
 
 /** A full ISO timestamp that is not in the future, or undefined. */
@@ -193,6 +170,8 @@ export function createApp(
     moderatorEmails?: string[];
     /** How long optional storage reads may take, and how long they pause after failing. */
     optionalReads?: { timeoutMs?: number; pauseMs?: number };
+    /** Changes one visitor may make a minute. Defaults to 30. */
+    writesPerMinute?: number;
   },
 ): express.Express {
   const tmdb = options?.tmdbClient ?? createTmdbClient();
@@ -206,6 +185,7 @@ export function createApp(
     Boolean(req.user && req.email && moderatorEmails.has(req.email));
   const readOptional = createOptionalReader(options?.optionalReads);
   const home = createHome(db, tmdb, reviewStore, readOptional, options?.optionalReads?.pauseMs);
+  const localReviews = createLocalReviews(db);
   const app = express();
   // Nothing from the API is kept by browsers or shared caches unless a route says it is the same for everyone.
   app.use('/api', (_req, res, next) => {
@@ -243,7 +223,7 @@ export function createApp(
   });
   // Count requests before parsing bodies, verifying tokens, or calling TMDB and Firestore.
   app.use('/api', limitPerMinute(300));
-  const limitWrites = limitPerMinute(30);
+  const limitWrites = limitPerMinute(options?.writesPerMinute ?? 30);
   app.use('/api', (req, res, next) => {
     if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') next();
     else void limitWrites(req, res, next);
@@ -327,41 +307,6 @@ export function createApp(
     }));
   }
 
-  /** One page of reviews from SQLite, newest first. */
-  function listLocalReviews(filmId: number, userId: number | string | undefined, cursor?: ReviewCursor): ReviewPage {
-    const rows = db.prepare(`
-      SELECT r.id, r.film_id, r.rating, r.comment, r.created_at, r.updated_at,
-             u.id AS author_id, u.name AS author_name
-      FROM reviews r
-      JOIN users u ON u.id = r.user_id
-      WHERE r.film_id = ? AND (? IS NULL OR (r.updated_at, r.id) < (?, ?))
-      ORDER BY r.updated_at DESC, r.id DESC
-      LIMIT ?
-    `).all(
-      filmId, cursor?.updatedAt ?? null, cursor?.updatedAt ?? null, cursor ? Number(cursor.id) : null, REVIEW_PAGE_SIZE + 1,
-    ) as unknown as LocalReviewRow[];
-    const page = rows.slice(0, REVIEW_PAGE_SIZE);
-    const last = page.at(-1);
-    return {
-      reviews: page.map((row) => mapLocalReview(row, row.author_id === userId)),
-      nextCursor: rows.length > page.length && last
-        ? encodeCursor({ updatedAt: last.updated_at, id: String(last.id) })
-        : null,
-    };
-  }
-
-  function loadLocalReviews(filmId: number): FilmReviews {
-    const first = listLocalReviews(filmId, undefined);
-    const ratings = (db.prepare('SELECT rating FROM reviews WHERE film_id = ?').all(filmId) as Array<{ rating: number }>)
-      .map((row) => row.rating);
-    return {
-      ...first,
-      ...summarizeRatings(ratings.reduce((sum, rating) => sum + rating, 0), ratings.length),
-      ratingCounts: countRatings(ratings),
-      userReview: null,
-    };
-  }
-
   /** Call after a review changes, so its film's rating and the home page are read again. */
   function forgetRatings(tmdbId?: number): void {
     if (tmdbId !== undefined) summaryCache.delete(tmdbId);
@@ -429,7 +374,7 @@ export function createApp(
       const excluded = new Set([...ratedIds, ...[...savedKeys].map(Number)]);
 
       const seeds: Array<{ tmdbId: number; title?: string; source: 'rated' | 'saved' }> = ratedFilms
-        .filter((film) => film.rating >= 4)
+        .filter((film) => film.rating >= 8)
         .slice(0, 3)
         .map((film) => ({ ...film, source: 'rated' }));
 
@@ -607,7 +552,7 @@ export function createApp(
       const tmdbId = filmRow.tmdb_id;
       const reviews = reviewStore && tmdbId !== null
         ? await readOptional('Reviews', () => reviewStore.getFilmReviews(tmdbId), null)
-        : loadLocalReviews(filmRow.id);
+        : localReviews.getFilmReviews(filmRow.id);
 
       const film: FilmDetail = {
         ...mapStoredFilmRow(filmRow),
@@ -616,7 +561,8 @@ export function createApp(
         trailerKey: resolved.tmdbMovie?.trailerKey ?? null,
         averageRating: reviews?.averageRating ?? null,
         reviewCount: reviews?.reviewCount ?? 0,
-        ratingCounts: reviews?.ratingCounts ?? countRatings([]),
+        ratingCounts: reviews?.ratingCounts ?? emptyCounts(),
+        writtenReviewCount: reviews?.writtenCount ?? 0,
         reviews: reviews?.reviews ?? [],
         reviewsCursor: reviews?.nextCursor ?? null,
         reviewsUnavailable: reviews === null,
@@ -629,17 +575,18 @@ export function createApp(
     }
   });
 
-  // Reviews: Older reviews for a film, after the page included with its details
+  // Reviews: a page of a film's reviews, in the order asked for. Without a cursor it is the first page.
   app.get('/api/films/:slug/reviews', async (req, res) => {
     const slug = req.params.slug;
-    const cursor = parseCursor(req.query.cursor);
-    if (!cursor) {
+    const sort = parseSort(req.query.sort);
+    const cursor = req.query.cursor === undefined ? undefined : parseCursor(req.query.cursor, sort ?? undefined);
+    if (!sort || cursor === null) {
       res.status(400).json({ error: 'Invalid review page.', code: 'INVALID_CURSOR' });
       return;
     }
     try {
       if (reviewStore && /^[1-9]\d*$/.test(slug) && Number.isSafeInteger(Number(slug))) {
-        const page = await withTimeout(reviewStore.listPage(Number(slug), cursor), STORAGE_TIMEOUT_MS);
+        const page = await withTimeout(reviewStore.listPage(Number(slug), sort, cursor), STORAGE_TIMEOUT_MS);
         shareResponse(res, 60);
         res.json(page);
         return;
@@ -650,13 +597,13 @@ export function createApp(
         return;
       }
       shareResponse(res, 60);
-      res.json(listLocalReviews(film.id, undefined, cursor));
+      res.json(localReviews.listPage(film.id, sort, cursor));
     } catch (err) {
       handleApiError(res, err, 'Unable to load more reviews.');
     }
   });
 
-  // Reviews: the signed-in person's own review, kept apart so film pages can be shared copies
+  // Reviews: the signed-in person's own rating and helpful votes, kept apart so film pages can be shared copies
   app.get('/api/films/:slug/mine', requireAuth, async (req, res) => {
     const authReq = req as unknown as AuthenticatedRequest;
     const slug = req.params.slug;
@@ -664,21 +611,22 @@ export function createApp(
     try {
       if (reviewStore) {
         if (!/^[1-9]\d*$/.test(slug) || !Number.isSafeInteger(Number(slug))) {
-          res.json({ review: null });
+          res.json({ review: null, helpfulVotes: [] });
           return;
         }
-        res.json({ review: await withTimeout(reviewStore.getUserReview(Number(slug), authReq.firebaseUid!), STORAGE_TIMEOUT_MS) });
+        const uid = authReq.firebaseUid!;
+        const [review, helpfulVotes] = await withTimeout(Promise.all([
+          reviewStore.getUserReview(Number(slug), uid),
+          reviewStore.listHelpfulVotes(Number(slug), uid),
+        ]), STORAGE_TIMEOUT_MS);
+        res.json({ review, helpfulVotes });
         return;
       }
-      const own = db.prepare(`
-        SELECT r.id, r.film_id, r.rating, r.comment, r.created_at, r.updated_at,
-               u.id AS author_id, u.name AS author_name
-        FROM reviews r
-        JOIN users u ON u.id = r.user_id
-        JOIN films f ON f.id = r.film_id
-        WHERE r.user_id = ? AND (f.slug = ? OR f.tmdb_id = ?)
-      `).get(authReq.user!.id, slug, Number.isSafeInteger(Number(slug)) ? Number(slug) : -1) as unknown as LocalReviewRow | undefined;
-      res.json({ review: own ? mapLocalReview(own, true) : null });
+      const film = db.prepare('SELECT id FROM films WHERE slug = ? OR tmdb_id = ?')
+        .get(slug, Number.isSafeInteger(Number(slug)) ? Number(slug) : -1) as { id: number } | undefined;
+      res.json(film
+        ? { review: localReviews.getUserReview(film.id, authReq.user!.id), helpfulVotes: localReviews.listHelpfulVotes(film.id, authReq.user!.id) }
+        : { review: null, helpfulVotes: [] });
     } catch (err) {
       handleApiError(res, err, 'Unable to load your review.');
     }
@@ -698,14 +646,26 @@ export function createApp(
       }
 
       const rating = Number(req.body?.rating);
-      const comment = typeof req.body?.comment === 'string' ? req.body.comment.trim() : '';
+      const text = (value: unknown) => (typeof value === 'string' ? value.trim() : '');
+      const comment = text(req.body?.comment);
+      const headline = text(req.body?.headline).replace(/\s+/g, ' ');
+      const spoiler = req.body?.spoiler === true && comment !== '';
 
-      if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
-        res.status(400).json({ error: 'Rating must be an integer between 1 and 5.' });
+      if (!isRating(rating)) {
+        res.status(400).json({ error: 'Rating must be a whole number from 1 to 10.' });
         return;
       }
-      if (comment.length < 3 || comment.length > 2000) {
-        res.status(400).json({ error: 'Review must be between 3 and 2000 characters.' });
+      // A rating can stand alone; a review needs a few words.
+      if (comment && (comment.length < 3 || comment.length > 2000)) {
+        res.status(400).json({ error: 'A review must be between 3 and 2000 characters.' });
+        return;
+      }
+      if (headline.length > HEADLINE_MAX_LENGTH) {
+        res.status(400).json({ error: `A headline can be at most ${HEADLINE_MAX_LENGTH} characters.` });
+        return;
+      }
+      if (headline && !comment) {
+        res.status(400).json({ error: 'Add a few words of review to go with your headline.' });
         return;
       }
 
@@ -716,64 +676,16 @@ export function createApp(
           return;
         }
         const saved = await reviewStore.save(authReq.firebaseUid!, {
-          tmdbId: movie.tmdbId, title: movie.title, authorName: authReq.user!.name, rating, comment,
+          tmdbId: movie.tmdbId, title: movie.title, authorName: authReq.user!.name, rating, headline, comment, spoiler,
         });
         forgetRatings(movie.tmdbId);
         res.json(saved);
         return;
       }
 
-      db.prepare(
-        `
-        INSERT INTO reviews (film_id, user_id, rating, comment, created_at, updated_at)
-        VALUES (?, ?, ?, ?, datetime('now'), datetime('now'))
-        ON CONFLICT(film_id, user_id) DO UPDATE SET
-          rating = excluded.rating,
-          comment = excluded.comment,
-          updated_at = datetime('now')
-      `,
-      ).run(resolved.dbFilmId, userId, rating, comment);
+      const saved = localReviews.save(resolved.dbFilmId, userId, { rating, headline, comment, spoiler });
       forgetRatings();
-
-      const summary = db
-        .prepare('SELECT AVG(rating) AS average_rating, COUNT(id) AS review_count FROM reviews WHERE film_id = ?')
-        .get(resolved.dbFilmId) as { average_rating: number | null; review_count: number };
-
-      const saved = db
-        .prepare(
-          `
-          SELECT r.id, r.film_id, r.rating, r.comment, r.created_at, r.updated_at,
-                 u.id AS author_id, u.name AS author_name
-          FROM reviews r
-          JOIN users u ON u.id = r.user_id
-          WHERE r.film_id = ? AND r.user_id = ?
-        `,
-        )
-        .get(resolved.dbFilmId, userId) as {
-        id: number;
-        film_id: number;
-        rating: number;
-        comment: string;
-        created_at: string;
-        updated_at: string;
-        author_id: number;
-        author_name: string;
-      };
-
-      res.json({
-        averageRating: summary.average_rating !== null ? Number(Number(summary.average_rating).toFixed(1)) : null,
-        reviewCount: Number(summary.review_count),
-        review: {
-          id: saved.id,
-          filmId: saved.film_id,
-          rating: saved.rating,
-          comment: saved.comment,
-          createdAt: saved.created_at,
-          updatedAt: saved.updated_at,
-          author: { id: saved.author_id, name: saved.author_name },
-          isOwner: true,
-        },
-      });
+      res.json(saved);
     } catch (err) {
       handleApiError(res, err, 'Unable to save review.');
     }
@@ -814,23 +726,35 @@ export function createApp(
       return;
     }
 
-    const result = db.prepare('DELETE FROM reviews WHERE film_id = ? AND user_id = ?').run(film.id, userId);
-    if (result.changes === 0) {
+    const summary = localReviews.remove(film.id, userId);
+    if (!summary) {
       res.status(404).json({ error: 'No review found to delete.' });
       return;
     }
-
     forgetRatings();
-    const summary = db
-      .prepare('SELECT AVG(rating) AS average_rating, COUNT(id) AS review_count FROM reviews WHERE film_id = ?')
-      .get(film.id) as { average_rating: number | null; review_count: number };
-
-    res.json({
-      ok: true,
-      averageRating: summary.average_rating !== null ? Number(Number(summary.average_rating).toFixed(1)) : null,
-      reviewCount: Number(summary.review_count),
-    });
+    res.json({ ok: true, ...summary });
   });
+
+  // Reviews: Mark someone else's review helpful, or take the vote back
+  const voteHelpful = (helpful: boolean) => async (req: express.Request, res: express.Response) => {
+    const authReq = req as unknown as AuthenticatedRequest;
+    try {
+      const result: VoteResult = reviewStore
+        ? await withTimeout(reviewStore.voteHelpful(authReq.firebaseUid!, req.params.id, helpful), STORAGE_TIMEOUT_MS)
+        : localReviews.voteHelpful(req.params.id, authReq.user!.id, helpful);
+      if (result.status === 'missing') {
+        res.status(404).json({ error: 'That review is no longer here.', code: 'REVIEW_NOT_FOUND' });
+      } else if (result.status === 'own') {
+        res.status(400).json({ error: 'You can’t vote for your own review.', code: 'OWN_REVIEW' });
+      } else {
+        res.json({ helpful: result.helpful, voted: result.voted });
+      }
+    } catch (err) {
+      handleApiError(res, err, 'Unable to save your vote.');
+    }
+  };
+  app.post('/api/reviews/:id/helpful', requireAuth, voteHelpful(true));
+  app.delete('/api/reviews/:id/helpful', requireAuth, voteHelpful(false));
 
   // Reports: Tell the moderators about someone else's review
   app.post('/api/reviews/:id/report', requireAuth, async (req, res) => {

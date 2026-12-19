@@ -1,6 +1,6 @@
 import { firebaseAuth } from './firebase.ts';
 import type {
-  FilmChatResponse, FilmDetail, FilmRecommendation, FilmSummary, HomeResponse, ReportedReview, ReportReason, ReviewItem, User, WatchlistEntry,
+  FilmChatResponse, FilmDetail, FilmRecommendation, FilmSummary, HomeResponse, ReportedReview, ReportReason, ReviewItem, ReviewSort, User, WatchlistEntry,
 } from '../types/cinema.ts';
 
 export class ApiError extends Error {
@@ -72,16 +72,23 @@ export const api = {
   /** `fresh` skips the shared copy, to show a change this person just made. */
   getFilmDetail: (slug: string, fresh = false) =>
     request<{ film: FilmDetail }>(`/api/films/${encodeURIComponent(slug)}${fresh ? `?fresh=${Date.now()}` : ''}`, undefined, true),
-  getMyReview: (slug: string) => request<{ review: ReviewItem | null }>(`/api/films/${encodeURIComponent(slug)}/mine`),
+  /** This person's own rating, and the reviews on this film they found helpful. */
+  getMyReview: (slug: string) =>
+    request<{ review: ReviewItem | null; helpfulVotes: Array<ReviewItem['id']> }>(`/api/films/${encodeURIComponent(slug)}/mine`),
 
-  getReviews: (slug: string, cursor: string) =>
+  /** A page of reviews with text, in the order asked for; without a cursor, the first page. */
+  getReviews: (slug: string, options: { sort: ReviewSort; cursor?: string | null }) =>
     request<{ reviews: ReviewItem[]; nextCursor: string | null }>(
-      `/api/films/${encodeURIComponent(slug)}/reviews?${new URLSearchParams({ cursor })}`,
+      `/api/films/${encodeURIComponent(slug)}/reviews?${new URLSearchParams({
+        sort: options.sort,
+        ...(options.cursor ? { cursor: options.cursor } : {}),
+      })}`,
       undefined,
       true,
     ),
 
-  saveReview: (slug: string, payload: { rating: number; comment: string }) =>
+  /** A rating on its own, or with a review: `comment` empty means no review. */
+  saveReview: (slug: string, payload: { rating: number; headline: string; comment: string; spoiler: boolean }) =>
     request<{ averageRating: number | null; reviewCount: number; review: ReviewItem }>(
       `/api/films/${encodeURIComponent(slug)}/review`,
       {
@@ -97,6 +104,12 @@ export const api = {
         method: 'DELETE',
       },
     ),
+
+  /** Marks someone else's review helpful, or takes the vote back. */
+  voteHelpful: (id: ReviewItem['id'], helpful: boolean) =>
+    request<{ helpful: number; voted: boolean }>(`/api/reviews/${encodeURIComponent(id)}/helpful`, {
+      method: helpful ? 'POST' : 'DELETE',
+    }),
 
   reportReview: (id: ReviewItem['id'], reason: ReportReason) =>
     request<{ ok: boolean }>(`/api/reviews/${encodeURIComponent(id)}/report`, {

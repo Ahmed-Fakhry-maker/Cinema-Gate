@@ -36,13 +36,15 @@ function flakyStorage() {
     getHighlights: () => {
       state.homeReads++;
       return respond({
-        latest: [{ id: '550:a', filmKey: 550, title: 'Fight Club', rating: 4, comment: 'Loud.', updatedAt: '2026-12-01T10:00:00.000Z', authorName: 'Elena' }],
+        latest: [{ id: '550:a', filmKey: 550, title: 'Fight Club', rating: 8, headline: '', comment: 'Loud.', spoiler: false, updatedAt: '2026-12-01T10:00:00.000Z', authorName: 'Elena' }],
         mostReviewed: [{ filmKey: 550, title: 'Fight Club', ...summary }],
       });
     },
-    getFilmReviews: () => respond({ ...summary, reviews: [], nextCursor: null, ratingCounts: countRatings([3, 5]), userReview: null }),
+    getFilmReviews: () => respond({ ...summary, reviews: [], nextCursor: null, ratingCounts: countRatings([6, 10]), writtenCount: 0 }),
     listPage: () => respond({ reviews: [], nextCursor: null }),
     getUserReview: () => respond(null),
+    listHelpfulVotes: () => respond([]),
+    voteHelpful: () => respond({ status: 'missing' as const }),
     listRatedFilms: () => respond([]),
     getSummaries: (ids) => { state.summaryReads++; return respond(new Map(ids.map((id) => [id, summary]))); },
     save: async () => { throw new Error('not used'); },
@@ -111,7 +113,7 @@ for (const mode of ['fails', 'hangs'] as const) {
       assert.equal((await get('/api/films')).body.films[0].averageRating, 4);
       const recovered = (await get('/api/films/550')).body.film;
       assert.equal(recovered.reviewsUnavailable, false);
-      assert.deepEqual(recovered.ratingCounts, { 1: 0, 2: 0, 3: 1, 4: 0, 5: 1 });
+      assert.deepEqual(recovered.ratingCounts, countRatings([6, 10]));
     });
   });
 }
@@ -208,7 +210,7 @@ test('reviews load in pages without gaps or repeats, with totals for every revie
     const { film } = await (await fetch(base, oldest)).json();
     assert.equal(film.reviewCount, 45);
     assert.equal(film.averageRating, 3);
-    assert.deepEqual(film.ratingCounts, { 1: 9, 2: 9, 3: 9, 4: 9, 5: 9 });
+    assert.deepEqual(film.ratingCounts, { 1: 9, 2: 9, 3: 9, 4: 9, 5: 9, 6: 0, 7: 0, 8: 0, 9: 0, 10: 0 });
     assert.equal(film.reviews.length, 20);
     assert.equal(film.userReview, undefined);
     const mine = await (await fetch(`${base}/mine`, oldest)).json();

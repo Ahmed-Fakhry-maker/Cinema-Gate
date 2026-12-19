@@ -52,8 +52,10 @@ export function initializeSchema(db: DatabaseSync): void {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       film_id INTEGER NOT NULL REFERENCES films(id) ON DELETE CASCADE,
       user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      rating INTEGER NOT NULL CHECK (rating >= 1 AND rating <= 5),
-      comment TEXT NOT NULL,
+      rating INTEGER NOT NULL CHECK (rating >= 1 AND rating <= 10),
+      headline TEXT NOT NULL DEFAULT '',
+      comment TEXT NOT NULL DEFAULT '',
+      spoiler INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       updated_at TEXT NOT NULL DEFAULT (datetime('now')),
       UNIQUE(film_id, user_id)
@@ -74,7 +76,15 @@ export function initializeSchema(db: DatabaseSync): void {
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       PRIMARY KEY (review_id, user_id)
     );
+
+    CREATE TABLE IF NOT EXISTS review_votes (
+      review_id INTEGER NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      PRIMARY KEY (review_id, user_id)
+    );
   `);
+  convertReviewsToTenScale(db);
 
   // Users now authenticate through Firebase; link each row to its Firebase uid.
   const userCols = db.prepare('PRAGMA table_info(users)').all() as Array<{ name: string }>;
@@ -100,6 +110,50 @@ export function initializeSchema(db: DatabaseSync): void {
     if (!colNames.has(col)) {
       db.exec(sql);
     }
+  }
+}
+
+/**
+ * Ratings ran from 1 to 5 before December 2026. An older database keeps a copy of its reviews in
+ * reviews_five_scale_backup, then gets the new table with every rating doubled, in one transaction.
+ */
+function convertReviewsToTenScale(db: DatabaseSync): void {
+  const table = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'reviews'").get() as { sql: string };
+  if (!/rating\s*<=\s*5\b/.test(table.sql)) return;
+  // SQLite cannot change a CHECK constraint, so the table is rebuilt; foreign keys stay off while it is swapped.
+  db.exec('PRAGMA foreign_keys = OFF');
+  try {
+    db.exec(`
+      BEGIN;
+      DROP TABLE IF EXISTS reviews_five_scale_backup;
+      CREATE TABLE reviews_five_scale_backup AS SELECT * FROM reviews;
+      CREATE TABLE reviews_new (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        film_id INTEGER NOT NULL REFERENCES films(id) ON DELETE CASCADE,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        rating INTEGER NOT NULL CHECK (rating >= 1 AND rating <= 10),
+        headline TEXT NOT NULL DEFAULT '',
+        comment TEXT NOT NULL DEFAULT '',
+        spoiler INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+        UNIQUE(film_id, user_id)
+      );
+      INSERT INTO reviews_new (id, film_id, user_id, rating, comment, created_at, updated_at)
+        SELECT id, film_id, user_id, rating * 2, comment, created_at, updated_at FROM reviews;
+      DROP TABLE reviews;
+      ALTER TABLE reviews_new RENAME TO reviews;
+      COMMIT;
+    `);
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      // It failed before the transaction began, so there is nothing to undo.
+    }
+    throw err;
+  } finally {
+    db.exec('PRAGMA foreign_keys = ON');
   }
 }
 

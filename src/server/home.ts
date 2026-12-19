@@ -18,17 +18,19 @@ function excerpt(comment: string): string {
   return letters.length > EXCERPT_LENGTH ? `${letters.slice(0, EXCERPT_LENGTH).join('').trimEnd()}…` : comment;
 }
 
-/** The same highlights as Firestore's, for reviews kept in SQLite. */
+/** The same highlights as Firestore's, for reviews kept in SQLite. Latest reviews are those with text. */
 function readLocalHighlights(db: DatabaseSync, latestLimit: number, filmLimit: number): ReviewHighlights {
-  const latest = db.prepare(`
-    SELECT r.id, COALESCE(f.tmdb_id, f.id) AS filmKey, f.title, r.rating, r.comment, r.updated_at AS updatedAt, u.name AS authorName
+  const latest = (db.prepare(`
+    SELECT r.id, COALESCE(f.tmdb_id, f.id) AS filmKey, f.title, r.rating, r.headline, r.comment, r.spoiler,
+           r.updated_at AS updatedAt, u.name AS authorName
     FROM reviews r
     JOIN users u ON u.id = r.user_id
     JOIN films f ON f.id = r.film_id
-    WHERE r.id = (SELECT id FROM reviews WHERE film_id = r.film_id ORDER BY updated_at DESC, id DESC LIMIT 1)
+    WHERE r.id = (SELECT id FROM reviews WHERE film_id = r.film_id AND comment <> '' ORDER BY updated_at DESC, id DESC LIMIT 1)
     ORDER BY r.updated_at DESC, r.id DESC
     LIMIT ?
-  `).all(latestLimit) as unknown as ReviewHighlights['latest'];
+  `).all(latestLimit) as unknown as Array<Omit<ReviewHighlights['latest'][number], 'spoiler'> & { spoiler: number }>)
+    .map((row) => ({ ...row, spoiler: Boolean(row.spoiler) }));
   const films = db.prepare(`
     SELECT COALESCE(f.tmdb_id, f.id) AS filmKey, f.title, SUM(r.rating) AS sum, COUNT(*) AS count
     FROM reviews r
@@ -100,8 +102,9 @@ export function createHome(
     return {
       complete: highlights !== null && !top.error && [...films.values()].every(({ failed }) => !failed),
       data: {
-        latestReviews: (highlights?.latest ?? []).map(({ id, filmKey, rating, comment, updatedAt, authorName }) =>
-          ({ id, rating, comment: excerpt(comment), updatedAt, authorName, film: films.get(filmKey)!.film })),
+        // A spoiler's text stays on the film page, behind its warning.
+        latestReviews: (highlights?.latest ?? []).map(({ id, filmKey, rating, headline, comment, spoiler, updatedAt, authorName }) =>
+          ({ id, rating, headline, comment: spoiler ? '' : excerpt(comment), spoiler, updatedAt, authorName, film: films.get(filmKey)!.film })),
         mostReviewed: (highlights?.mostReviewed ?? []).map(({ filmKey, averageRating, reviewCount }) =>
           ({ ...films.get(filmKey)!.film, averageRating, reviewCount })),
         topRated: top.movies.slice(0, TOP_RATED_LIMIT).map(({ tmdbId, slug, title, releaseYear, posterUrl, tmdbRating, tmdbVoteCount }) =>

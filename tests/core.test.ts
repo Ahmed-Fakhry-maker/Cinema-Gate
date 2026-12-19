@@ -7,8 +7,9 @@ import { deleteApp, initializeApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { createApp } from '../src/server/app.ts';
 import type { IdTokenVerifier } from '../src/server/auth.ts';
-import { createDatabase } from '../src/server/db.ts';
-import { createFirestoreReviewStore } from '../src/server/reviews.ts';
+import { DatabaseSync } from 'node:sqlite';
+import { createDatabase, initializeSchema } from '../src/server/db.ts';
+import { authorKey, convertRatingsToTenScale, createFirestoreReviewStore } from '../src/server/reviews.ts';
 import { createFirestoreReportStore } from '../src/server/reports.ts';
 import { createFirestoreWatchlistStore, createMemoryWatchlistStore, migrateSqliteWatchlist } from '../src/server/watchlist.ts';
 import {
@@ -162,7 +163,23 @@ it('shares reviews, saves, and recommendations across fresh server instances', {
     assert.equal(popular.reviewsUnavailable, false);
     assert.equal(popular.reviewCount, 24);
     assert.equal(popular.averageRating, 2.9);
-    assert.deepEqual(popular.ratingCounts, { 1: 5, 2: 5, 3: 5, 4: 5, 5: 4 });
+    assert.deepEqual(popular.ratingCounts, { 1: 5, 2: 5, 3: 5, 4: 5, 5: 4, 6: 0, 7: 0, 8: 0, 9: 0, 10: 0 });
+    assert.equal(popular.writtenReviewCount, 24);
+    // Every order pages through all reviews once, without an extra index.
+    for (const [sort, inOrder] of [
+      ['highest', (a: number, b: number) => a >= b], ['lowest', (a: number, b: number) => a <= b], ['helpful', () => true],
+    ] as const) {
+      const seen: Array<{ id: string; rating: number }> = [];
+      let cursor: string | null = null;
+      do {
+        const query = new URLSearchParams({ sort, ...(cursor ? { cursor } : {}) });
+        const page = await (await request(1, `/api/films/27205/reviews?${query}`)).json();
+        seen.push(...page.reviews);
+        cursor = page.nextCursor;
+      } while (cursor);
+      assert.equal(new Set(seen.map((review) => review.id)).size, 24, `${sort} shows each review once`);
+      assert.ok(seen.every((review, index) => index === 0 || inOrder(seen[index - 1].rating, review.rating)), `${sort} is in order`);
+    }
     assert.equal(popular.reviews.length, 20);
     const firstReview = (await (await request(0, '/api/films/27205/mine', firstReader)).json()).review;
     assert.equal(firstReview.comment, 'review 0', 'your own review is found even on a later page');
@@ -177,10 +194,6 @@ it('shares reviews, saves, and recommendations across fresh server instances', {
     assert.equal(home.latestReviews[0].film.title, 'Inception');
     assert.deepEqual(home.mostReviewed.map((item: { tmdbId: number; reviewCount: number }) => [item.tmdbId, item.reviewCount]), [[27205, 24], [550, 1]]);
     assert.ok(!JSON.stringify(home).includes('uid-'), 'account ids stay on the server');
-    // Films last reviewed before the date was recorded still appear.
-    await getFirestore(apps[0]).collection('filmReviews').doc('550').set({ sum: 3, count: 1 });
-    const older2 = await (await request(0, '/api/home')).json();
-    assert.equal(older2.latestReviews.length, 2);
 
     // Reports count once per person, reach only moderators, and go when the review does.
     const reported = popular.reviews.find((review: { comment: string }) => review.comment === 'review 20');
@@ -235,6 +248,126 @@ it('shares reviews, saves, and recommendations across fresh server instances', {
     })));
     databases.forEach((db) => db.close());
     await Promise.all(apps.map(deleteApp));
+  }
+});
+
+it('moves Firestore ratings to the 1–10 scale once, keeping a copy, then takes ratings, headlines and votes', {
+  skip: !process.env.FIRESTORE_EMULATOR_HOST,
+}, async () => {
+  const admin = initializeApp({ projectId: `demo-scale-${Date.now().toString(36)}` }, 'test-firestore-scale');
+  const firestore = getFirestore(admin);
+  const db = createDatabase(':memory:');
+  let server: http.Server | undefined;
+  try {
+    // Ratings as they were stored on the 1–5 scale, one of them from before `uid` and `lastReviewedAt` existed.
+    const films = firestore.collection('filmReviews');
+    const [a, b, c] = ['uid-a', 'uid-b', 'uid-c'].map(authorKey);
+    const old = (rating: number, comment: string, updatedAt: string, uid?: string) => ({
+      tmdbId: 550, title: 'Fight Club', rating, comment, authorName: 'Member', createdAt: updatedAt, updatedAt, ...(uid ? { uid } : {}),
+    });
+    await films.doc('550').set({ sum: 8, count: 2, lastReviewedAt: '2026-12-02T00:00:00.000Z' });
+    await films.doc('550').collection('reviews').doc(a).set(old(5, 'Great.', '2026-12-01T00:00:00.000Z'));
+    await films.doc('550').collection('reviews').doc(b).set(old(3, 'Fine.', '2026-12-02T00:00:00.000Z', 'uid-b'));
+    await films.doc('27205').set({ sum: 4, count: 1 });
+    await films.doc('27205').collection('reviews').doc(c).set({ ...old(4, 'Clever.', '2026-11-01T00:00:00.000Z'), tmdbId: 27205 });
+    await firestore.collection('users').doc('uid-b').collection('ratedFilms').doc('550')
+      .set({ tmdbId: 550, title: 'Fight Club', rating: 3, updatedAt: '2026-12-02T00:00:00.000Z' });
+
+    // Two servers starting at once convert each rating exactly once.
+    const runs = await Promise.all([convertRatingsToTenScale(firestore), convertRatingsToTenScale(firestore)]);
+    assert.equal(runs[0] + runs[1], 2, 'each film is converted by one of them');
+    assert.equal(await convertRatingsToTenScale(firestore), 0, 'a later start changes nothing');
+    const reviewOf = async (film: string, author: string) => (await films.doc(film).collection('reviews').doc(author).get()).data()!;
+    assert.deepEqual([(await reviewOf('550', a)).rating, (await reviewOf('550', b)).rating, (await reviewOf('27205', c)).rating], [10, 6, 8]);
+    assert.equal((await reviewOf('550', a)).helpful, 0, 'every review can be sorted by votes');
+    const totals = (await films.doc('550').get()).data()!;
+    assert.equal(totals.sum, 16);
+    assert.equal(totals.count, 2);
+    assert.equal(totals.written, 2);
+    assert.equal(totals.counts['10'], 1);
+    assert.equal(totals.counts['6'], 1);
+    assert.equal((await films.doc('27205').get()).get('lastReviewedAt'), '2026-11-01T00:00:00.000Z');
+    const backup = (await firestore.collection('ratingBackups').doc('550').get()).data()!;
+    assert.deepEqual(backup.totals, { sum: 8, count: 2, lastReviewedAt: '2026-12-02T00:00:00.000Z' });
+    assert.deepEqual(backup.ratings, { [a]: 5, [b]: 3 });
+    assert.equal((await firestore.collection('meta').doc('ratingScale').get()).get('scale'), 10);
+
+    server = createApp(db, {
+      tmdbClient: createStubTmdbClient(),
+      verifyIdToken: fakeVerifier,
+      watchlistStore: createFirestoreWatchlistStore(firestore),
+      reviewStore: createFirestoreReviewStore(firestore),
+      reportStore: createFirestoreReportStore(firestore),
+    }).listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const call = async (route: string, token?: string, method = 'GET', data?: object) => {
+      const response = await fetch(base + route, {
+        method,
+        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), 'Content-Type': 'application/json' },
+        body: data ? JSON.stringify(data) : undefined,
+      });
+      return { status: response.status, body: await response.json() };
+    };
+    const film = async () => (await call('/api/films/550')).body.film;
+    assert.equal((await film()).averageRating, 8);
+
+    // A rating alone counts in the average but is not listed as a review.
+    assert.equal((await call('/api/films/550/review', ELENA, 'PUT', { rating: 7 })).status, 200);
+    let shown = await film();
+    assert.equal(shown.reviewCount, 3);
+    assert.equal(shown.writtenReviewCount, 2);
+    assert.equal(shown.ratingCounts[7], 1);
+    assert.equal(shown.reviews.length, 2);
+    assert.equal((await call('/api/films/550/mine', ELENA)).body.review.comment, '');
+
+    // Adding text, a headline and a spoiler warning makes it a review.
+    const written = { rating: 9, headline: '  The twist   works ', comment: 'The narrator was Tyler all along.', spoiler: true };
+    const saved = (await call('/api/films/550/review', ELENA, 'PUT', written)).body;
+    assert.equal(saved.review.headline, 'The twist works');
+    assert.equal(saved.review.spoiler, true);
+    shown = await film();
+    assert.equal(shown.reviewCount, 3);
+    assert.equal(shown.writtenReviewCount, 3);
+    assert.equal(shown.ratingCounts[7], 0);
+    assert.equal(shown.reviews[0].headline, 'The twist works');
+    const elenaReview = shown.reviews[0].id;
+
+    // One helpful vote per person, never for your own review, and taken back on request.
+    const vote = (token: string, method = 'POST') => call(`/api/reviews/${encodeURIComponent(elenaReview)}/helpful`, token, method);
+    assert.deepEqual((await vote(MARCUS)).body, { helpful: 1, voted: true });
+    assert.deepEqual((await vote(MARCUS)).body, { helpful: 1, voted: true });
+    assert.equal((await vote(ELENA)).status, 400);
+    assert.deepEqual((await call('/api/films/550/mine', MARCUS)).body.helpfulVotes, [elenaReview]);
+    assert.equal((await call('/api/films/550/reviews?sort=helpful')).body.reviews[0].id, elenaReview);
+    assert.deepEqual((await call('/api/films/550/reviews?sort=highest')).body.reviews.map((r: { rating: number }) => r.rating), [10, 9, 6]);
+    assert.deepEqual((await call('/api/films/550/reviews?sort=lowest')).body.reviews.map((r: { rating: number }) => r.rating), [6, 9, 10]);
+    assert.equal((await call('/api/films/550/reviews?sort=best')).status, 400);
+    assert.deepEqual((await vote(MARCUS, 'DELETE')).body, { helpful: 0, voted: false });
+    assert.equal((await vote(MARCUS)).status, 200);
+
+    // Deleting an account takes back the votes it gave.
+    assert.equal((await call('/api/account', MARCUS, 'DELETE')).status, 200);
+    assert.equal((await reviewOf('550', authorKey('uid-elena'))).helpful, 0);
+    assert.equal((await firestore.collection('helpfulVotes').get()).size, 0);
+
+    // Taking the text away leaves the rating, and its votes go.
+    assert.equal((await vote('uid-d|d@cinemagate.example|D')).status, 200);
+    assert.equal((await call('/api/films/550/review', ELENA, 'PUT', { rating: 9 })).status, 200);
+    shown = await film();
+    assert.equal(shown.writtenReviewCount, 2);
+    assert.equal(shown.reviewCount, 3);
+    assert.equal((await firestore.collection('helpfulVotes').get()).size, 0);
+    assert.equal((await call('/api/films/550/review', ELENA, 'DELETE')).status, 200);
+    assert.equal((await film()).reviewCount, 2);
+    assert.equal((await film()).averageRating, 8);
+  } finally {
+    if (server) {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server!.close(() => resolve()));
+    }
+    db.close();
+    await deleteApp(admin);
   }
 });
 
@@ -712,7 +845,7 @@ describe('Cinema Gate Core Flows', () => {
     const detail = await apiFetch('/api/films/550');
     assert.equal((detail.body.film as { trailerKey: string }).trailerKey, 'dQw4w9WgXcQ');
     assert.equal((await apiFetch('/api/films/550/review', {
-      token, method: 'PUT', body: JSON.stringify({ rating: 5, comment: 'A favorite.' }),
+      token, method: 'PUT', body: JSON.stringify({ rating: 9, comment: 'A favorite.' }),
     })).status, 200);
     assert.equal((await apiFetch('/api/watchlist/27205', { token, method: 'POST' })).status, 201);
 
@@ -891,5 +1024,216 @@ describe('Cinema Gate Core Flows', () => {
     const clash = await apiFetch('/api/auth/me', { token: 'uid-attacker|legacy@cinemagate.example|Mallory' });
     assert.equal(clash.status, 409);
     assert.equal(clash.body.code, 'LEGACY_ACCOUNT');
+  });
+});
+
+describe('Moving an older local database to ratings out of 10', () => {
+  it('doubles every rating once, keeps a copy, and leaves reports and deletions working', () => {
+    const db = new DatabaseSync(':memory:');
+    db.exec('PRAGMA foreign_keys = ON;');
+    // The tables as they were while ratings ran from 1 to 5.
+    db.exec(`
+      CREATE TABLE users (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, email TEXT NOT NULL UNIQUE,
+        password_hash TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')), firebase_uid TEXT
+      );
+      CREATE TABLE films (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, tmdb_id INTEGER UNIQUE, slug TEXT NOT NULL UNIQUE, title TEXT NOT NULL,
+        release_year INTEGER NOT NULL, genre TEXT NOT NULL, genres_json TEXT NOT NULL DEFAULT '[]', director TEXT NOT NULL,
+        runtime_minutes INTEGER NOT NULL, country TEXT NOT NULL, plot_brief TEXT NOT NULL, poster_url TEXT NOT NULL,
+        backdrop_url TEXT, tagline TEXT, tmdb_rating REAL, tmdb_vote_count INTEGER NOT NULL DEFAULT 0,
+        editorial_quote TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      CREATE TABLE reviews (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        film_id INTEGER NOT NULL REFERENCES films(id) ON DELETE CASCADE,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        rating INTEGER NOT NULL CHECK (rating >= 1 AND rating <= 5),
+        comment TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+        UNIQUE(film_id, user_id)
+      );
+      CREATE TABLE review_reports (
+        review_id INTEGER NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        reason TEXT NOT NULL, settled INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        PRIMARY KEY (review_id, user_id)
+      );
+      INSERT INTO users (name, email, password_hash, firebase_uid) VALUES ('Ana', 'ana@cinemagate.example', '', 'uid-ana'), ('Ben', 'ben@cinemagate.example', '', 'uid-ben');
+      INSERT INTO films (tmdb_id, slug, title, release_year, genre, director, runtime_minutes, country, plot_brief, poster_url)
+        VALUES (550, '550', 'Fight Club', 1999, 'Drama', 'David Fincher', 139, 'US', 'Soap.', 'poster.jpg');
+      INSERT INTO reviews (film_id, user_id, rating, comment, created_at, updated_at)
+        VALUES (1, 1, 5, 'Loved it.', '2026-11-01 10:00:00', '2026-11-02 10:00:00'), (1, 2, 3, 'Fine.', '2026-11-03 10:00:00', '2026-11-03 10:00:00');
+      INSERT INTO review_reports (review_id, user_id, reason) VALUES (1, 2, 'spam');
+    `);
+
+    initializeSchema(db);
+    const rows = () => db.prepare('SELECT id, rating, headline, comment, spoiler, created_at, updated_at FROM reviews ORDER BY id').all();
+    const converted = [
+      { id: 1, rating: 10, headline: '', comment: 'Loved it.', spoiler: 0, created_at: '2026-11-01 10:00:00', updated_at: '2026-11-02 10:00:00' },
+      { id: 2, rating: 6, headline: '', comment: 'Fine.', spoiler: 0, created_at: '2026-11-03 10:00:00', updated_at: '2026-11-03 10:00:00' },
+    ];
+    assert.deepEqual(rows().map((row) => ({ ...row })), converted);
+    assert.deepEqual(db.prepare('SELECT id, rating FROM reviews_five_scale_backup ORDER BY id').all().map((row) => ({ ...row })),
+      [{ id: 1, rating: 5 }, { id: 2, rating: 3 }]);
+    assert.equal((db.prepare('SELECT COUNT(*) AS n FROM review_reports').get() as { n: number }).n, 1, 'reports survive');
+
+    initializeSchema(db);
+    assert.deepEqual(rows().map((row) => ({ ...row })), converted, 'converting twice changes nothing');
+
+    db.prepare('INSERT INTO reviews (film_id, user_id, rating) VALUES (1, 1, 10) ON CONFLICT DO NOTHING').run();
+    assert.throws(() => db.prepare('UPDATE reviews SET rating = 11 WHERE id = 2').run(), /CHECK constraint/);
+    db.prepare('UPDATE reviews SET rating = 1 WHERE id = 2').run();
+    db.prepare('DELETE FROM reviews WHERE id = 1').run();
+    assert.equal((db.prepare('SELECT COUNT(*) AS n FROM review_reports').get() as { n: number }).n, 0, 'reports still follow their review');
+    assert.equal((db.prepare('PRAGMA foreign_keys').get() as { foreign_keys: number }).foreign_keys, 1);
+    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
+    db.close();
+  });
+});
+
+describe('Ratings out of 10, headlines, spoilers and helpful votes', () => {
+  const { db, apiFetch } = useApp();
+  const ANA = 'uid-ten-ana|ten-ana@cinemagate.example|Ana';
+  const BEN = 'uid-ten-ben|ten-ben@cinemagate.example|Ben';
+  const CARL = 'uid-ten-carl|ten-carl@cinemagate.example|Carl';
+  type Review = { id: number; rating: number; headline: string; comment: string; spoiler: boolean; helpful: number };
+  type Detail = {
+    averageRating: number | null; reviewCount: number; writtenReviewCount: number;
+    ratingCounts: Record<string, number>; reviews: Review[]; reviewsCursor: string | null;
+  };
+  const put = (token: string, body: unknown, film = 550) =>
+    apiFetch(`/api/films/${film}/review`, { token, method: 'PUT', body: JSON.stringify(body) });
+  const detail = async (film = 550) => (await apiFetch(`/api/films/${film}`)).body.film as Detail;
+  const mine = async (token: string, film = 550) =>
+    (await apiFetch(`/api/films/${film}/mine`, { token })).body as { review: Review | null; helpfulVotes: number[] };
+  const vote = (token: string | undefined, reviewId: number | string, method = 'POST') =>
+    apiFetch(`/api/reviews/${reviewId}/helpful`, { token, method });
+
+  it('takes a rating on its own, and checks ratings, headlines and text', async () => {
+    for (const body of [
+      { rating: 11 }, { rating: 0 }, { rating: 7.5 }, { rating: 8, comment: 'no' },
+      { rating: 8, headline: 'Words?' }, { rating: 8, headline: 'x'.repeat(101), comment: 'Fine enough.' },
+    ]) {
+      assert.equal((await put(ANA, body)).status, 400, JSON.stringify(body));
+    }
+
+    const alone = await put(ANA, { rating: 10, spoiler: true });
+    assert.equal(alone.status, 200);
+    assert.equal(alone.body.averageRating, 10);
+    assert.equal(alone.body.reviewCount, 1);
+    assert.equal((alone.body.review as Review).spoiler, false, 'nothing to hide without text');
+    let film = await detail();
+    assert.equal(film.reviewCount, 1);
+    assert.equal(film.writtenReviewCount, 0);
+    assert.deepEqual(film.reviews, [], 'a rating alone is counted but not listed');
+    assert.deepEqual(Object.keys(film.ratingCounts).map(Number), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    assert.equal(film.ratingCounts['10'], 1);
+
+    const written = await put(BEN, { rating: 6, headline: '  Twist   heavy  ', comment: 'The ending changes everything.', spoiler: true });
+    assert.equal(written.status, 200);
+    assert.equal(written.body.averageRating, 8);
+    film = await detail();
+    assert.equal(film.reviewCount, 2);
+    assert.equal(film.writtenReviewCount, 1);
+    assert.deepEqual(film.reviews.map(({ rating, headline, spoiler, helpful }) => ({ rating, headline, spoiler, helpful })),
+      [{ rating: 6, headline: 'Twist heavy', spoiler: true, helpful: 0 }]);
+
+    const home = (await apiFetch('/api/home')).body as {
+      latestReviews: Array<{ authorName: string; headline: string; comment: string; spoiler: boolean; rating: number }>;
+    };
+    assert.deepEqual(home.latestReviews.map(({ authorName, headline, comment, spoiler, rating }) => ({ authorName, headline, comment, spoiler, rating })),
+      [{ authorName: 'Ben', headline: 'Twist heavy', comment: '', spoiler: true, rating: 6 }],
+      'ratings alone stay off the home page, and spoilers stay on the film page');
+  });
+
+  it('counts a helpful vote once per person, never for your own review, and drops votes with the text', async () => {
+    const benReview = (await mine(BEN)).review!;
+    const anaRating = (await mine(ANA)).review!;
+    assert.equal((await vote(undefined, benReview.id)).status, 401);
+    const own = await vote(BEN, benReview.id);
+    assert.equal(own.status, 400);
+    assert.equal(own.body.code, 'OWN_REVIEW');
+    assert.equal((await vote(ANA, 999999)).status, 404);
+    assert.equal((await vote(ANA, 'abc')).status, 404);
+    assert.equal((await vote(BEN, anaRating.id)).status, 404, 'a rating without text takes no votes');
+
+    assert.deepEqual((await vote(ANA, benReview.id)).body, { helpful: 1, voted: true });
+    assert.deepEqual((await vote(ANA, benReview.id)).body, { helpful: 1, voted: true }, 'voting again changes nothing');
+    assert.deepEqual((await vote(CARL, benReview.id)).body, { helpful: 2, voted: true });
+    assert.deepEqual((await mine(ANA)).helpfulVotes, [benReview.id]);
+    assert.deepEqual((await vote(CARL, benReview.id, 'DELETE')).body, { helpful: 1, voted: false });
+    assert.equal((await detail()).reviews[0].helpful, 1);
+    assert.equal((await mine(BEN)).review!.helpful, 1);
+
+    // Keeping the text keeps the votes; taking it away takes them too.
+    assert.equal(((await put(BEN, { rating: 7, comment: 'The ending changes everything.' })).body.review as Review).helpful, 1);
+    const plain = await put(BEN, { rating: 7, spoiler: true });
+    assert.equal((plain.body.review as Review).helpful, 0);
+    assert.equal((plain.body.review as Review).spoiler, false);
+    assert.equal((await detail()).writtenReviewCount, 0);
+    assert.deepEqual((await mine(ANA)).helpfulVotes, []);
+    assert.equal((await put(BEN, { rating: 7, comment: 'Second thoughts.' })).status, 200);
+    assert.equal((await detail()).reviews[0].helpful, 0);
+  });
+
+  it('sorts reviews by newest, most helpful, highest and lowest rating, a page at a time', async () => {
+    assert.equal((await put(ANA, { rating: 4 }, 27205)).status, 200);
+    const filmId = (db.prepare('SELECT id FROM films WHERE tmdb_id = 27205').get() as { id: number }).id;
+    // 24 written reviews straight into the database: more than one page, without the limit on changes.
+    const addUser = db.prepare("INSERT INTO users (name, email, password_hash, firebase_uid) VALUES (?, ?, '', ?)");
+    const addReview = db.prepare(`
+      INSERT INTO reviews (film_id, user_id, rating, comment, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`);
+    const userIds: number[] = [];
+    const seeded: Array<{ id: number; rating: number; helpful: number }> = [];
+    for (let i = 0; i < 24; i += 1) {
+      userIds.push(Number(addUser.run(`Member ${i}`, `sort-${i}@cinemagate.example`, `uid-sort-${i}`).lastInsertRowid));
+    }
+    for (let i = 0; i < 24; i += 1) {
+      const at = `2026-12-01 10:${String(i).padStart(2, '0')}:00`;
+      // Ratings repeat, so ties are broken by id.
+      const id = Number(addReview.run(filmId, userIds[i], (i % 10) + 1, `Review number ${i}.`, at, at).lastInsertRowid);
+      const helpful = i % 5;
+      for (let k = 1; k <= helpful; k += 1) {
+        db.prepare('INSERT INTO review_votes (review_id, user_id) VALUES (?, ?)').run(id, userIds[(i + k) % 24]);
+      }
+      seeded.push({ id, rating: (i % 10) + 1, helpful });
+    }
+
+    const readAll = async (sort: string) => {
+      const ids: number[] = [];
+      let cursor: string | null = null;
+      let pages = 0;
+      do {
+        const query: string = new URLSearchParams({ sort, ...(cursor ? { cursor } : {}) }).toString();
+        const page = await apiFetch(`/api/films/27205/reviews?${query}`);
+        assert.equal(page.status, 200, `${sort} page ${pages + 1}`);
+        const body = page.body as { reviews: Review[]; nextCursor: string | null };
+        ids.push(...body.reviews.map((review) => review.id));
+        cursor = body.nextCursor;
+        pages += 1;
+      } while (cursor && pages < 5);
+      assert.equal(pages, 2, `${sort} takes two pages`);
+      return ids;
+    };
+    const by = (compare: (a: typeof seeded[number], b: typeof seeded[number]) => number) =>
+      [...seeded].sort(compare).map((review) => review.id);
+
+    assert.deepEqual(await readAll('newest'), by((a, b) => b.id - a.id));
+    assert.deepEqual(await readAll('helpful'), by((a, b) => b.helpful - a.helpful || b.id - a.id));
+    assert.deepEqual(await readAll('highest'), by((a, b) => b.rating - a.rating || b.id - a.id));
+    assert.deepEqual(await readAll('lowest'), by((a, b) => a.rating - b.rating || a.id - b.id));
+
+    const film = await detail(27205);
+    assert.equal(film.reviewCount, 25);
+    assert.equal(film.writtenReviewCount, 24);
+    assert.deepEqual(film.reviews.map((review) => review.id), by((a, b) => b.id - a.id).slice(0, 20));
+    assert.ok(film.reviewsCursor);
+
+    assert.equal((await apiFetch('/api/films/27205/reviews?sort=best')).status, 400);
+    assert.equal((await apiFetch('/api/films/27205/reviews?sort=highest&cursor=2026-12-01%2010%3A00%3A00%7C5')).status, 400);
+    assert.equal((await apiFetch('/api/films/27205/reviews?sort=newest&cursor=7%7C5')).status, 400);
   });
 });

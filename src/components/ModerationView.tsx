@@ -82,7 +82,15 @@ export default function ModerationView({ onOpenFilm, onReviewRemoved }: Moderati
                   {item.filmTitle}
                 </AppLink>
               </p>
-              <div className="mt-2"><StarRatingDisplay rating={item.review.rating} /></div>
+              <div className="mt-2 flex flex-wrap items-center gap-x-3">
+                <StarRatingDisplay rating={item.review.rating} />
+                {item.review.spoiler && (
+                  <span className="text-xs font-semibold uppercase tracking-wider text-[#FCA5A5]">Marked as a spoiler</span>
+                )}
+              </div>
+              {item.review.headline && (
+                <p className="mt-3 text-base font-semibold text-white break-words">{item.review.headline}</p>
+              )}
               <p className="mt-3 text-base text-[#E4E4E7] leading-relaxed whitespace-pre-line break-words">
                 {item.review.comment}
               </p>

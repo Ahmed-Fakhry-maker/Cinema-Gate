@@ -134,9 +134,19 @@ export function HomeView({ onNavigate, onOpenFilm }: HomeViewProps) {
                           <span className="break-words min-w-0">by <span className="font-medium text-[#E4E4E7]">{review.authorName}</span></span>
                           <span className="tabular-nums">{formatDate(review.updatedAt)}</span>
                         </div>
-                        <p className="mt-3 text-base text-[#E4E4E7] leading-relaxed break-words line-clamp-4">
-                          {review.comment}
-                        </p>
+                        {review.headline && (
+                          <p className="mt-3 text-base font-semibold text-white leading-snug break-words">{review.headline}</p>
+                        )}
+                        {review.spoiler ? (
+                          <p className={`${review.headline ? 'mt-1.5' : 'mt-3'} text-sm text-[#A1A1AA]`}>
+                            <span className="text-xs font-semibold uppercase tracking-wider text-[#FCA5A5]">Contains spoilers</span>
+                            {' '}· Open the film to read it.
+                          </p>
+                        ) : (
+                          <p className={`${review.headline ? 'mt-1.5' : 'mt-3'} text-base text-[#E4E4E7] leading-relaxed break-words line-clamp-4`}>
+                            {review.comment}
+                          </p>
+                        )}
                       </div>
                     </article>
                   </li>
@@ -145,7 +155,7 @@ export function HomeView({ onNavigate, onOpenFilm }: HomeViewProps) {
             )}
           </section>
           {home && home.mostReviewed.length > 0 && (
-              <Chart title="Most reviewed">
+              <Chart title="Most rated">
                 {home.mostReviewed.map((film, index) => (
                   <ChartRow key={film.tmdbId} rank={index + 1} film={film} onOpenFilm={onOpenFilm}>
                     <StarRatingDisplay rating={film.averageRating} reviewCount={film.reviewCount} />

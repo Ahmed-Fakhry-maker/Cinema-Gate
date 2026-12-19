@@ -1,4 +1,4 @@
-import { AlertCircle, ArrowLeft, Bookmark, Check, Flag, Star, Trash2 } from 'lucide-react';
+import { AlertCircle, ArrowLeft, Bookmark, Check, Flag, Star, ThumbsUp, Trash2 } from 'lucide-react';
 import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useAuth } from '../context/AuthContext.tsx';
 import { useToast } from '../context/ToastContext.tsx';
@@ -6,13 +6,21 @@ import { useWatchlist } from '../context/WatchlistContext.tsx';
 import { api } from '../lib/api.ts';
 import { formatDate } from '../lib/dates.ts';
 import { tmdbImage } from '../lib/images.ts';
-import type { FilmDetail, ReviewItem } from '../types/cinema.ts';
+import type { FilmDetail, ReviewItem, ReviewSort } from '../types/cinema.ts';
 import { ConfirmDialog } from './ConfirmDialog.tsx';
 import { FilmPoster } from './FilmPoster.tsx';
 import { FilmTrailer } from './FilmTrailer.tsx';
 import { StarRatingDisplay, StarRatingInput } from './StarRating.tsx';
 
 const ReportDialog = lazy(() => import('./ReportDialog.tsx'));
+
+const SORT_LABELS: Record<ReviewSort, string> = {
+  newest: 'Newest',
+  helpful: 'Most helpful',
+  highest: 'Highest rated',
+  lowest: 'Lowest rated',
+};
+const HEADLINE_MAX_LENGTH = 100;
 
 interface FilmDetailViewProps {
   slug: string;
@@ -34,27 +42,42 @@ export default function FilmDetailView({ slug, backLabel, onBack, onFilmChanged 
   const [backdropFailed, setBackdropFailed] = useState(false);
 
   const [rating, setRating] = useState(0);
+  const [headline, setHeadline] = useState('');
   const [comment, setComment] = useState('');
+  const [spoiler, setSpoiler] = useState(false);
   const [savingReview, setSavingReview] = useState(false);
   const [deletingReview, setDeletingReview] = useState(false);
   const [reviewFeedback, setReviewFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [watchlistBusy, setWatchlistBusy] = useState(false);
   const [loadingReviews, setLoadingReviews] = useState(false);
   const [reviewsError, setReviewsError] = useState<string | null>(null);
+  // The film page's first page of reviews is the newest; other orders are loaded when chosen.
+  const [sort, setSort] = useState<ReviewSort>('newest');
+  const latestReviews = useRef(0);
+  const [revealed, setRevealed] = useState<ReadonlySet<string>>(new Set());
+  const [helpfulVotes, setHelpfulVotes] = useState<ReadonlySet<string>>(new Set());
+  const [votingId, setVotingId] = useState<string | null>(null);
 
-  // The signed-in person's own review comes separately, so the rest of the page can be a shared copy.
+  // The signed-in person's own review and votes come separately, so the rest of the page can be a shared copy.
   const [myReview, setMyReview] = useState<ReviewItem | null>(null);
   const showMyReview = (review: ReviewItem | null) => {
     setMyReview(review);
     setRating(review?.rating ?? 0);
+    setHeadline(review?.headline ?? '');
     setComment(review?.comment ?? '');
+    setSpoiler(review?.spoiler ?? false);
   };
   useEffect(() => {
     showMyReview(null);
+    setHelpfulVotes(new Set());
     if (!user) return;
     let active = true;
     api.getMyReview(slug)
-      .then(({ review }) => { if (active) showMyReview(review); })
+      .then(({ review, helpfulVotes: votes }) => {
+        if (!active) return;
+        showMyReview(review);
+        setHelpfulVotes(new Set(votes.map(String)));
+      })
       .catch(() => {
         // They can still write one; saving replaces whatever is stored.
       });
@@ -68,10 +91,15 @@ export default function FilmDetailView({ slug, backLabel, onBack, onFilmChanged 
       setLoading(true);
       setError(null);
       setBackdropFailed(false);
+      setRevealed(new Set());
     }
     try {
       const res = await api.getFilmDetail(slug, fresh);
       if (load !== latestLoad.current) return;
+      // The page comes with the newest reviews; a page of another order still on its way would mix them.
+      latestReviews.current += 1;
+      setLoadingReviews(false);
+      setSort('newest');
       setFilm(res.film);
       setError(null);
     } catch (err) {
@@ -95,13 +123,15 @@ export default function FilmDetailView({ slug, backLabel, onBack, onFilmChanged 
 
   const handleLoadMoreReviews = async () => {
     if (!film?.reviewsCursor) return;
+    const request = ++latestReviews.current;
     setLoadingReviews(true);
     setReviewsError(null);
     try {
-      const { reviews, nextCursor } = await api.getReviews(film.slug, film.reviewsCursor);
+      const { reviews, nextCursor } = await api.getReviews(film.slug, { sort, cursor: film.reviewsCursor });
+      if (request !== latestReviews.current) return;
       setFilm((current) => {
         if (!current) return current;
-        // An edited review moves to the top, so it can appear in two pages.
+        // A review edited or voted on meanwhile can move between pages and come twice.
         const shown = new Set(current.reviews.map((review) => review.id));
         return {
           ...current,
@@ -110,9 +140,56 @@ export default function FilmDetailView({ slug, backLabel, onBack, onFilmChanged 
         };
       });
     } catch (err) {
-      setReviewsError(err instanceof Error ? err.message : 'Unable to load more reviews.');
+      if (request === latestReviews.current) setReviewsError(err instanceof Error ? err.message : 'Unable to load more reviews.');
     } finally {
-      setLoadingReviews(false);
+      if (request === latestReviews.current) setLoadingReviews(false);
+    }
+  };
+
+  const handleSortChange = async (next: ReviewSort) => {
+    if (!film) return;
+    const request = ++latestReviews.current;
+    const previous = sort;
+    setSort(next);
+    setLoadingReviews(true);
+    setReviewsError(null);
+    try {
+      const { reviews, nextCursor } = await api.getReviews(film.slug, { sort: next });
+      if (request !== latestReviews.current) return;
+      setFilm((current) => (current ? { ...current, reviews, reviewsCursor: nextCursor } : current));
+    } catch (err) {
+      if (request !== latestReviews.current) return;
+      // The list still shows the old order, so the menu says so too.
+      setSort(previous);
+      setReviewsError(err instanceof Error ? err.message : 'Unable to sort the reviews.');
+    } finally {
+      if (request === latestReviews.current) setLoadingReviews(false);
+    }
+  };
+
+  const handleHelpful = async (review: ReviewItem) => {
+    if (!user) {
+      openAuthModal('login');
+      return;
+    }
+    const key = String(review.id);
+    setVotingId(key);
+    try {
+      const result = await api.voteHelpful(review.id, !helpfulVotes.has(key));
+      setHelpfulVotes((current) => {
+        const next = new Set(current);
+        if (result.voted) next.add(key);
+        else next.delete(key);
+        return next;
+      });
+      setFilm((current) => current && {
+        ...current,
+        reviews: current.reviews.map((item) => (String(item.id) === key ? { ...item, helpful: result.helpful } : item)),
+      });
+    } catch (err) {
+      showToast(`Your vote wasn’t saved. ${err instanceof Error ? err.message : 'Please try again.'}`, { tone: 'error' });
+    } finally {
+      setVotingId(null);
     }
   };
 
@@ -164,23 +241,29 @@ export default function FilmDetailView({ slug, backLabel, onBack, onFilmChanged 
       openAuthModal('login');
       return;
     }
-    if (rating < 1 || rating > 5) {
-      setReviewFeedback({ type: 'error', text: 'Please select a star rating between 1 and 5.' });
+    const text = comment.trim();
+    const title = headline.trim().replace(/\s+/g, ' ');
+    if (rating < 1 || rating > 10) {
+      setReviewFeedback({ type: 'error', text: 'Please choose a rating from 1 to 10 stars.' });
       return;
     }
-    if (comment.trim().length < 3) {
-      setReviewFeedback({ type: 'error', text: 'Please write a short review (at least 3 characters).' });
+    if (text && text.length < 3) {
+      setReviewFeedback({ type: 'error', text: 'A review needs at least 3 characters. Leave it empty to save just your rating.' });
+      return;
+    }
+    if (title && !text) {
+      setReviewFeedback({ type: 'error', text: 'Add a few words of review to go with your headline.' });
       return;
     }
 
     setSavingReview(true);
     setReviewFeedback(null);
     try {
-      const { review } = await api.saveReview(film.slug, { rating, comment: comment.trim() });
+      const { review } = await api.saveReview(film.slug, { rating, headline: title, comment: text, spoiler: spoiler && text !== '' });
       showMyReview(review);
       await loadFilm({ quiet: true, fresh: true });
       onFilmChanged();
-      setReviewFeedback({ type: 'success', text: 'Your rating and review have been saved.' });
+      setReviewFeedback({ type: 'success', text: text ? 'Your rating and review have been saved.' : 'Your rating has been saved.' });
     } catch (err) {
       setReviewFeedback({
         type: 'error',
@@ -336,15 +419,15 @@ export default function FilmDetailView({ slug, backLabel, onBack, onFilmChanged 
                       <span className="flex items-center gap-2">
                         <Star className="w-6 h-6 fill-[#E5A00D] text-[#E5A00D]" aria-hidden="true" />
                         <span className="font-mono text-3xl font-semibold text-white tabular-nums">{film.averageRating.toFixed(1)}</span>
-                        <span className="text-sm text-[#A1A1AA]">/ 5</span>
+                        <span className="text-sm text-[#A1A1AA]">/ 10</span>
                       </span>
                       <span className="mt-1 block text-xs text-[#A1A1AA] tabular-nums">
-                        {film.reviewCount.toLocaleString('en-US')} {film.reviewCount === 1 ? 'review' : 'reviews'}
+                        {film.reviewCount.toLocaleString('en-US')} {film.reviewCount === 1 ? 'rating' : 'ratings'}
                       </span>
                     </>
                   ) : (
                     <span className="block py-1.5 text-base text-[#D4D4D8]">
-                      {film.reviewsUnavailable ? 'Temporarily unavailable' : 'No reviews yet'}
+                      {film.reviewsUnavailable ? 'Temporarily unavailable' : 'No ratings yet'}
                     </span>
                   )}
                 </dd>
@@ -373,7 +456,7 @@ export default function FilmDetailView({ slug, backLabel, onBack, onFilmChanged 
                   className="min-h-[44px] px-5 py-2.5 text-sm font-semibold text-[#0B0D11] bg-[#E5A00D] rounded-lg hover:bg-[#F5B82E] inline-flex items-center gap-2 transition-colors cursor-pointer"
                 >
                   <Star className="w-4 h-4" aria-hidden="true" />
-                  {myReview ? 'Edit your review' : film.reviewCount === 0 ? 'Be the first to review' : 'Rate this film'}
+                  {myReview ? 'Edit your rating' : film.reviewCount === 0 ? 'Be the first to rate it' : 'Rate this film'}
                 </button>
               )}
               <button
@@ -434,18 +517,18 @@ export default function FilmDetailView({ slug, backLabel, onBack, onFilmChanged 
               <p className="text-sm text-[#A1A1AA] mt-1 tabular-nums">
                 {film.reviewsUnavailable
                   ? 'Member ratings are temporarily unavailable.'
-                  : `Based on ${film.reviewCount} ${film.reviewCount === 1 ? 'member review' : 'member reviews'}`}
+                  : `Based on ${film.reviewCount.toLocaleString('en-US')} ${film.reviewCount === 1 ? 'member rating' : 'member ratings'}`}
               </p>
             </div>
 
             {!film.reviewsUnavailable && (
-            <div className="space-y-2.5 pt-4 border-t border-white/10">
-              {([5, 4, 3, 2, 1] as const).map((star) => {
-                const count = film.ratingCounts[star];
+            <div className="space-y-2 pt-4 border-t border-white/10">
+              {([10, 9, 8, 7, 6, 5, 4, 3, 2, 1] as const).map((star) => {
+                const count = film.ratingCounts[star] ?? 0;
                 const pct = film.reviewCount > 0 ? Math.round((count / film.reviewCount) * 100) : 0;
                 return (
                   <div key={star} className="flex items-center gap-3 text-xs">
-                    <span className="w-8 font-mono text-[#A1A1AA] tabular-nums">{star} ★</span>
+                    <span className="w-9 font-mono text-[#A1A1AA] tabular-nums">{star} ★</span>
                     <div className="flex-1 h-2 bg-[#181C26] rounded-full overflow-hidden">
                       <div
                         className="h-full bg-[#E5A00D] transition-all duration-300"
@@ -481,7 +564,7 @@ export default function FilmDetailView({ slug, backLabel, onBack, onFilmChanged 
               <div className="flex items-center justify-between gap-4 pb-4 border-b border-white/10">
                 <div>
                   <h2 className="font-display text-2xl font-semibold text-white">
-                    {myReview ? 'Update Your Review' : 'Write a Review'}
+                    {myReview ? 'Update Your Rating' : 'Rate and Review'}
                   </h2>
                   <p className="text-xs text-[#A1A1AA] mt-1">
                     {user
@@ -511,21 +594,49 @@ export default function FilmDetailView({ slug, backLabel, onBack, onFilmChanged 
                   </div>
 
                   <div>
+                    <label htmlFor="review-headline" className="block text-sm font-medium text-[#E4E4E7] mb-1.5">
+                      Headline <span className="font-normal text-[#A1A1AA]">(optional)</span>
+                    </label>
+                    <input
+                      id="review-headline"
+                      type="text"
+                      maxLength={HEADLINE_MAX_LENGTH}
+                      value={headline}
+                      onChange={(e) => setHeadline(e.target.value)}
+                      aria-describedby="review-headline-hint"
+                      placeholder="Sum it up in a line"
+                      className="w-full min-h-[44px] px-3.5 py-2.5 text-base sm:text-sm bg-[#0B0D11] border border-white/15 rounded-lg text-white placeholder:text-[#A1A1AA] focus:outline-none focus:border-[#E5A00D]"
+                    />
+                    <p id="review-headline-hint" className="mt-1.5 text-xs text-[#A1A1AA]">
+                      Headlines are always shown, so keep spoilers out of them.
+                    </p>
+                  </div>
+
+                  <div>
                     <label htmlFor="review-comment" className="block text-sm font-medium text-[#E4E4E7] mb-1.5">
-                      Written Review
+                      Written Review <span className="font-normal text-[#A1A1AA]">(optional)</span>
                     </label>
                     <textarea
                       id="review-comment"
                       rows={4}
-                      required
-                      minLength={3}
                       maxLength={2000}
                       value={comment}
                       onChange={(e) => setComment(e.target.value)}
-                      placeholder="Share your thoughts on direction, pacing, performances, or cinematography..."
+                      placeholder="Share your thoughts on direction, pacing, performances, or cinematography... or leave this empty to save just your rating."
                       className="w-full px-3.5 py-2.5 text-base sm:text-sm bg-[#0B0D11] border border-white/15 rounded-lg text-white placeholder:text-[#A1A1AA] focus:outline-none focus:border-[#E5A00D] leading-relaxed"
                     />
                   </div>
+
+                  <label className={`min-h-[44px] inline-flex items-center gap-3 text-sm text-[#E4E4E7] ${comment.trim() ? 'cursor-pointer' : 'opacity-50'}`}>
+                    <input
+                      type="checkbox"
+                      checked={spoiler && comment.trim() !== ''}
+                      disabled={!comment.trim() || savingReview}
+                      onChange={(e) => setSpoiler(e.target.checked)}
+                      className="w-5 h-5 accent-[#E5A00D] cursor-pointer disabled:cursor-default"
+                    />
+                    My review gives away the plot (hide it behind a spoiler warning)
+                  </label>
 
                   {feedback}
 
@@ -538,7 +649,9 @@ export default function FilmDetailView({ slug, backLabel, onBack, onFilmChanged 
                       ? 'Saving...'
                       : myReview
                         ? 'Save Changes'
-                        : 'Publish Review'}
+                        : comment.trim()
+                          ? 'Publish Review'
+                          : 'Save Rating'}
                   </button>
                 </form>
               ) : (
@@ -568,56 +681,138 @@ export default function FilmDetailView({ slug, backLabel, onBack, onFilmChanged 
 
             {/* Individual Reviews List */}
             <div>
-              <h2 className="font-display text-2xl font-semibold text-white pb-4 border-b border-white/10">
-                Member Reviews
-              </h2>
+              <div className="flex flex-wrap items-end justify-between gap-3 pb-4 border-b border-white/10">
+                <h2 className="font-display text-2xl font-semibold text-white">
+                  Member Reviews
+                  {film.writtenReviewCount > 0 && (
+                    <span className="ml-2 font-sans text-base font-normal text-[#A1A1AA] tabular-nums">
+                      {film.writtenReviewCount.toLocaleString('en-US')}
+                    </span>
+                  )}
+                </h2>
+                {film.writtenReviewCount > 1 && (
+                  <label className="inline-flex items-center gap-2 text-sm text-[#A1A1AA]">
+                    Sort by
+                    <select
+                      value={sort}
+                      onChange={(e) => void handleSortChange(e.target.value as ReviewSort)}
+                      className="min-h-[44px] px-3 text-sm text-white bg-[#181C26] border border-white/15 rounded-lg focus:outline-none focus:border-[#E5A00D] cursor-pointer"
+                    >
+                      {(Object.keys(SORT_LABELS) as ReviewSort[]).map((option) => (
+                        <option key={option} value={option}>{SORT_LABELS[option]}</option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+              </div>
 
               {film.reviews.length === 0 ? (
                 <p className="py-8 text-sm text-[#A1A1AA]">
-                  No member reviews yet. Be the first to share your take on Cinema Gate.
+                  {loadingReviews
+                    ? 'Loading reviews...'
+                    : film.reviewCount > 0
+                      ? `No written reviews yet. ${film.reviewCount.toLocaleString('en-US')} ${film.reviewCount === 1 ? 'member has' : 'members have'} rated it; add a few words of your own.`
+                      : 'No member reviews yet. Be the first to share your take on Cinema Gate.'}
                 </p>
               ) : (
-                <div className="divide-y divide-white/10">
-                  {film.reviews.map((review) => (
+                <div className={`divide-y divide-white/10 transition-opacity ${loadingReviews ? 'opacity-60' : ''}`} aria-busy={loadingReviews}>
+                  {film.reviews.map((review) => {
+                    const key = String(review.id);
+                    const own = review.id === myReview?.id;
+                    const hidden = review.spoiler && !own && !revealed.has(key);
+                    const voted = helpfulVotes.has(key);
+                    const textId = `review-text-${key}`;
+                    return (
                     <article key={review.id} className="py-6">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 text-sm">
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+                          <StarRatingDisplay rating={review.rating} />
                           <span className="font-semibold text-white">{review.author.name}</span>
-                          {review.id === myReview?.id && (
-                            <>
-                              <span aria-hidden="true" className="text-[#A1A1AA]">·</span>
-                              <span className="text-xs font-medium text-[#E5A00D]">Your review</span>
-                            </>
-                          )}
+                          {own && <span className="text-xs font-medium text-[#E5A00D]">Your review</span>}
                         </div>
                         <span className="font-mono text-xs text-[#A1A1AA] tabular-nums">
                           {formatDate(review.updatedAt)}
                         </span>
                       </div>
 
-                      <div className="mt-2">
-                        <StarRatingDisplay rating={review.rating} />
+                      {review.headline && (
+                        <h3 className="mt-3 text-lg font-semibold text-white leading-snug">{review.headline}</h3>
+                      )}
+
+                      {review.spoiler && (
+                        <div className="mt-3 flex flex-wrap items-center gap-x-3">
+                          <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[#FCA5A5]">
+                            <AlertCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                            Contains spoilers
+                          </span>
+                          {!own && (
+                            <button
+                              type="button"
+                              aria-expanded={!hidden}
+                              aria-controls={textId}
+                              onClick={() => setRevealed((current) => {
+                                const next = new Set(current);
+                                if (next.has(key)) next.delete(key);
+                                else next.add(key);
+                                return next;
+                              })}
+                              className="min-h-[44px] text-sm font-medium text-[#F5B82E] hover:text-white underline-offset-4 hover:underline cursor-pointer"
+                            >
+                              {hidden ? 'Show spoiler' : 'Hide spoiler'}
+                            </button>
+                          )}
+                        </div>
+                      )}
+
+                      <div id={textId}>
+                        {!hidden && (
+                          <p className={`${review.spoiler ? 'mt-1' : 'mt-3'} text-base text-[#E4E4E7] leading-relaxed max-w-prose whitespace-pre-line`}>
+                            {review.comment}
+                          </p>
+                        )}
                       </div>
 
-                      <p className="mt-3 text-base text-[#E4E4E7] leading-relaxed max-w-prose whitespace-pre-line">
-                        {review.comment}
-                      </p>
-                      {review.id !== myReview?.id && (
-                        <button
-                          type="button"
-                          aria-label={`Report ${review.author.name}’s review`}
-                          onClick={() => {
-                            if (user) setReporting(review);
-                            else openAuthModal('login', () => setReporting(review));
-                          }}
-                          className="mt-1 min-h-[44px] inline-flex items-center gap-1.5 text-xs text-[#A1A1AA] hover:text-white transition-colors cursor-pointer"
-                        >
-                          <Flag className="w-3.5 h-3.5" aria-hidden="true" />
-                          Report
-                        </button>
-                      )}
+                      <div className="mt-2 flex flex-wrap items-center gap-x-5">
+                        {own ? (
+                          review.helpful > 0 && (
+                            <span className="min-h-[44px] inline-flex items-center gap-1.5 text-xs text-[#A1A1AA] tabular-nums">
+                              <ThumbsUp className="w-3.5 h-3.5" aria-hidden="true" />
+                              {review.helpful === 1 ? '1 member found this helpful' : `${review.helpful.toLocaleString('en-US')} members found this helpful`}
+                            </span>
+                          )
+                        ) : (
+                          <button
+                            type="button"
+                            aria-pressed={voted}
+                            aria-label={`Helpful, ${review.helpful} ${review.helpful === 1 ? 'vote' : 'votes'}`}
+                            disabled={votingId === key}
+                            onClick={() => void handleHelpful(review)}
+                            className={`min-h-[44px] inline-flex items-center gap-1.5 text-xs font-medium tabular-nums transition-colors disabled:opacity-60 cursor-pointer ${
+                              voted ? 'text-[#F5B82E]' : 'text-[#A1A1AA] hover:text-white'
+                            }`}
+                          >
+                            <ThumbsUp className={`w-3.5 h-3.5 ${voted ? 'fill-[#E5A00D]/30' : ''}`} aria-hidden="true" />
+                            Helpful{review.helpful > 0 ? ` (${review.helpful.toLocaleString('en-US')})` : ''}
+                          </button>
+                        )}
+                        {!own && (
+                          <button
+                            type="button"
+                            aria-label={`Report ${review.author.name}’s review`}
+                            onClick={() => {
+                              if (user) setReporting(review);
+                              else openAuthModal('login', () => setReporting(review));
+                            }}
+                            className="min-h-[44px] inline-flex items-center gap-1.5 text-xs text-[#A1A1AA] hover:text-white transition-colors cursor-pointer"
+                          >
+                            <Flag className="w-3.5 h-3.5" aria-hidden="true" />
+                            Report
+                          </button>
+                        )}
+                      </div>
                     </article>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
 
