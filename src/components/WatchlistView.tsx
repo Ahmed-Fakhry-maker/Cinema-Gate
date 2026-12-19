@@ -2,6 +2,7 @@ import { ArrowRight, Star, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useAuth } from '../context/AuthContext.tsx';
 import { useToast } from '../context/ToastContext.tsx';
+import { useWatchlist } from '../context/WatchlistContext.tsx';
 import { api } from '../lib/api.ts';
 import type { WatchlistEntry } from '../types/cinema.ts';
 import { filmPath } from '../lib/routes.ts';
@@ -22,6 +23,7 @@ export default function WatchlistView({ onOpenFilm, onBrowseCatalogue, onWatchli
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const showToast = useToast();
+  const { markSaved } = useWatchlist();
   const [removingSlug, setRemovingSlug] = useState<string | null>(null);
 
   useEffect(() => {
@@ -54,6 +56,7 @@ export default function WatchlistView({ onOpenFilm, onBrowseCatalogue, onWatchli
     setRemovingSlug(film.slug);
     try {
       await api.removeFromWatchlist(film.slug);
+      markSaved(film.tmdbId, false);
       setItems((prev) => prev.filter((item) => item.slug !== film.slug));
       onWatchlistChanged();
       showToast(`Removed ${film.title} from your watchlist.`, {
@@ -69,6 +72,7 @@ export default function WatchlistView({ onOpenFilm, onBrowseCatalogue, onWatchli
   const handleUndo = async (film: WatchlistEntry) => {
     try {
       await api.addToWatchlist(film.slug, film.addedAt);
+      markSaved(film.tmdbId, true);
       setItems((prev) => [...prev.filter((item) => item.slug !== film.slug), film]
         .sort((a, b) => b.addedAt.localeCompare(a.addedAt)));
       onWatchlistChanged();
@@ -178,13 +182,17 @@ export default function WatchlistView({ onOpenFilm, onBrowseCatalogue, onWatchli
 
               <div className="mt-3.5 flex-1 flex flex-col justify-between">
                 <div>
-                  <div className="flex items-center gap-1.5 text-xs text-[#A1A1AA]">
-                    <span className="font-mono tabular-nums">
-                      {film.releaseYear > 0 ? film.releaseYear : 'TBA'}
-                    </span>
-                    <span aria-hidden="true">·</span>
-                    <span className="truncate">{film.genre}</span>
-                  </div>
+                  {film.detailsMissing ? (
+                    <p className="text-xs text-[#A1A1AA]">Couldn’t load just now. Try again later.</p>
+                  ) : (
+                    <div className="flex items-center gap-1.5 text-xs text-[#A1A1AA]">
+                      <span className="font-mono tabular-nums">
+                        {film.releaseYear > 0 ? film.releaseYear : 'TBA'}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span className="truncate">{film.genre}</span>
+                    </div>
+                  )}
 
                   <h2 className="font-display text-lg font-semibold text-[#F4F4F5] mt-1 leading-snug line-clamp-2">
                     <AppLink

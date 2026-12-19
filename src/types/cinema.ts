@@ -30,7 +30,6 @@ export interface FilmSummary {
   tmdbVoteCount: number;
   averageRating: number | null;
   reviewCount: number;
-  inWatchlist: boolean;
 }
 
 export interface ReviewItem {
@@ -60,7 +59,6 @@ export interface FilmDetail extends FilmSummary {
   reviews: ReviewItem[];
   reviewsCursor: string | null;
   ratingCounts: RatingCounts;
-  userReview: ReviewItem | null;
   /** Review storage did not respond, so the review fields above are empty rather than known. */
   reviewsUnavailable: boolean;
 }
@@ -95,6 +93,8 @@ export interface FilmRecommendation {
 
 export interface WatchlistEntry extends FilmSummary {
   addedAt: string;
+  /** TMDB didn't send this film's details just now; only its id is known. */
+  detailsMissing?: boolean;
 }
 
 export type ChatFilm = Pick<FilmSummary,

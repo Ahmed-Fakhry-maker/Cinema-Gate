@@ -97,7 +97,7 @@ test('public chat API validates input and returns catalog recommendations withou
     }
     const response = await fetch(`${base}?message=top+5+comedies`);
     assert.equal(response.status, 200);
-    assert.equal(response.headers.get('cache-control'), 'no-store');
+    assert.match(response.headers.get('cache-control') ?? '', /^public, .*s-maxage=/, 'the same question gets the same answer, so it can be shared');
     const body = await response.json();
     assert.equal(body.groups[0].category, 'Comedy');
     assert.equal(body.groups[0].films.length, 5);

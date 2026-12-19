@@ -81,6 +81,12 @@ Films load without Firestore. Member ratings are cached for five minutes per ser
 
 Film pages include the newest 20 reviews; `GET /api/films/:id/reviews?cursor=...` returns older ones.
 
+### Shared copies and personal data
+
+Responses that are the same for everyone (`/api/home`, `/api/films`, `/api/films/:id`, its review pages and `/api/chat`) carry `Cache-Control: public, s-maxage=…`, so Vercel's network serves repeat visits without reaching the function, Firestore or TMDB: five minutes for the home page, film lists and chat, one minute for film pages and reviews. A film page missing its reviews is never kept. The browser sends these requests without the sign-in token, and they contain nothing about the visitor. A new review shows at once to the person who wrote it, and to others within a minute.
+
+Everything personal is `private, no-store` and fetched separately: `GET /api/films/:id/mine` returns your own review, and `GET /api/watchlist/keys` returns the films you saved, read once per visit. A watchlist holds at most 500 films (`409 WATCHLIST_FULL`). When it loads, missing film details are fetched from TMDB ten at a time with one retry; a film that still fails is listed as "Film details unavailable" so it can be removed.
+
 ## Marquee chatbot
 
 Use **Ask Marquee** on any page for the top five films in a category. Marquee’s capital **M** uses Cinema Gate’s logo gold (`#E5A00D`), with the remaining letters in white. Try “top 5 comedies”, “top 5 sci-fi films”, or “top 5 in every category”; the category menu uses the website’s live genres. Each result links to its Cinema Gate film page and includes its TMDB rating and catalog overview.

@@ -17,6 +17,7 @@ export interface WatchlistStore {
   add(uid: string, filmKey: string, addedAt?: string): Promise<void>;
   remove(uid: string, filmKey: string): Promise<void>;
   removeAll(uid: string): Promise<void>;
+  count(uid: string): Promise<number>;
 }
 
 const ALREADY_EXISTS = 6; // gRPC status code from Firestore create()
@@ -51,6 +52,9 @@ export function createFirestoreWatchlistStore(firestore?: Firestore): WatchlistS
     async remove(uid, filmKey) {
       await entries(uid).doc(filmKey).delete();
     },
+    async count(uid) {
+      return (await entries(uid).count().get()).data().count;
+    },
     async removeAll(uid) {
       const list = entries(uid);
       const docs = await list.listDocuments();
@@ -83,6 +87,9 @@ export function createMemoryWatchlistStore(): WatchlistStore {
     },
     async removeAll(uid) {
       data.delete(uid);
+    },
+    async count(uid) {
+      return data.get(uid)?.size ?? 0;
     },
   };
 }
@@ -142,6 +149,11 @@ export function createSqliteWatchlistStore(db: DatabaseSync): WatchlistStore {
 
     async removeAll(uid: string): Promise<void> {
       db.prepare('DELETE FROM watchlist WHERE user_id = (SELECT id FROM users WHERE firebase_uid = ?)').run(uid);
+    },
+
+    async count(uid: string): Promise<number> {
+      return (db.prepare('SELECT COUNT(*) AS count FROM watchlist w JOIN users u ON u.id = w.user_id WHERE u.firebase_uid = ?')
+        .get(uid) as { count: number }).count;
     },
   };
 }

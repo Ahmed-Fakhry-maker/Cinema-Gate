@@ -2,6 +2,7 @@ import { AlertCircle, ArrowLeft, Bookmark, Check, Flag, Star, Trash2 } from 'luc
 import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useAuth } from '../context/AuthContext.tsx';
 import { useToast } from '../context/ToastContext.tsx';
+import { useWatchlist } from '../context/WatchlistContext.tsx';
 import { api } from '../lib/api.ts';
 import { formatDate } from '../lib/dates.ts';
 import { tmdbImage } from '../lib/images.ts';
@@ -23,6 +24,7 @@ interface FilmDetailViewProps {
 export default function FilmDetailView({ slug, backLabel, onBack, onFilmChanged }: FilmDetailViewProps) {
   const { user, openAuthModal } = useAuth();
   const showToast = useToast();
+  const { isSaved, markSaved } = useWatchlist();
   const latestLoad = useRef(0);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [reporting, setReporting] = useState<ReviewItem | null>(null);
@@ -40,8 +42,27 @@ export default function FilmDetailView({ slug, backLabel, onBack, onFilmChanged 
   const [loadingReviews, setLoadingReviews] = useState(false);
   const [reviewsError, setReviewsError] = useState<string | null>(null);
 
-  /** `quiet` refreshes in place, keeping the page and its scroll position. */
-  const loadFilm = async ({ quiet = false } = {}) => {
+  // The signed-in person's own review comes separately, so the rest of the page can be a shared copy.
+  const [myReview, setMyReview] = useState<ReviewItem | null>(null);
+  const showMyReview = (review: ReviewItem | null) => {
+    setMyReview(review);
+    setRating(review?.rating ?? 0);
+    setComment(review?.comment ?? '');
+  };
+  useEffect(() => {
+    showMyReview(null);
+    if (!user) return;
+    let active = true;
+    api.getMyReview(slug)
+      .then(({ review }) => { if (active) showMyReview(review); })
+      .catch(() => {
+        // They can still write one; saving replaces whatever is stored.
+      });
+    return () => { active = false; };
+  }, [slug, user?.id]);
+
+  /** `quiet` refreshes in place, keeping the page and its scroll position. `fresh` shows a change just made. */
+  const loadFilm = async ({ quiet = false, fresh = false } = {}) => {
     const load = ++latestLoad.current;
     if (!quiet) {
       setLoading(true);
@@ -49,11 +70,9 @@ export default function FilmDetailView({ slug, backLabel, onBack, onFilmChanged 
       setBackdropFailed(false);
     }
     try {
-      const res = await api.getFilmDetail(slug);
+      const res = await api.getFilmDetail(slug, fresh);
       if (load !== latestLoad.current) return;
       setFilm(res.film);
-      setRating(res.film.userReview?.rating ?? 0);
-      setComment(res.film.userReview?.comment ?? '');
       setError(null);
     } catch (err) {
       if (load !== latestLoad.current) return;
@@ -68,7 +87,7 @@ export default function FilmDetailView({ slug, backLabel, onBack, onFilmChanged 
 
   useEffect(() => {
     void loadFilm();
-  }, [slug, user?.id]);
+  }, [slug]);
 
   useEffect(() => {
     if (film) document.title = `${film.title}${film.releaseYear > 0 ? ` (${film.releaseYear})` : ''} – Cinema Gate`;
@@ -105,15 +124,12 @@ export default function FilmDetailView({ slug, backLabel, onBack, onFilmChanged 
     }
     setWatchlistBusy(true);
     try {
-      // Right after signing in, `film` predates the account, and the visitor asked to save it.
-      const remove = user !== null && film.inWatchlist;
+      // Right after signing in, their saved films may still be loading, and the visitor asked to save it.
+      const remove = user !== null && isSaved(film.tmdbId);
       if (remove) await api.removeFromWatchlist(film.slug);
       else await api.addToWatchlist(film.slug);
-      if (user) setFilm((current) => current && { ...current, inWatchlist: !remove });
-      else {
-        showToast(`${film.title} is on your watchlist.`);
-        await loadFilm({ quiet: true });
-      }
+      markSaved(film.tmdbId, !remove);
+      if (!user) showToast(`${film.title} is on your watchlist.`);
       onFilmChanged();
     } catch (err) {
       showToast(`Your watchlist wasn’t updated. ${err instanceof Error ? err.message : 'Please try again.'}`, { tone: 'error' });
@@ -122,7 +138,7 @@ export default function FilmDetailView({ slug, backLabel, onBack, onFilmChanged 
     }
   };
 
-  // Moves to the review form. Someone signing in first gets there once the page has loaded again for them.
+  // Moves to the review form. Someone signing in first gets there once the form appears for them.
   const [goToForm, setGoToForm] = useState(false);
   const ratingForm = useRef<HTMLFormElement>(null);
   const handleRate = () => {
@@ -160,8 +176,9 @@ export default function FilmDetailView({ slug, backLabel, onBack, onFilmChanged 
     setSavingReview(true);
     setReviewFeedback(null);
     try {
-      await api.saveReview(film.slug, { rating, comment: comment.trim() });
-      await loadFilm({ quiet: true });
+      const { review } = await api.saveReview(film.slug, { rating, comment: comment.trim() });
+      showMyReview(review);
+      await loadFilm({ quiet: true, fresh: true });
       onFilmChanged();
       setReviewFeedback({ type: 'success', text: 'Your rating and review have been saved.' });
     } catch (err) {
@@ -175,12 +192,13 @@ export default function FilmDetailView({ slug, backLabel, onBack, onFilmChanged 
   };
 
   const handleDeleteReview = async () => {
-    if (!film || !film.userReview) return;
+    if (!film || !myReview) return;
     setDeletingReview(true);
     setReviewFeedback(null);
     try {
       await api.deleteReview(film.slug);
-      await loadFilm({ quiet: true });
+      showMyReview(null);
+      await loadFilm({ quiet: true, fresh: true });
       onFilmChanged();
       setReviewFeedback({ type: 'success', text: 'Your review has been removed.' });
     } catch (err) {
@@ -355,7 +373,7 @@ export default function FilmDetailView({ slug, backLabel, onBack, onFilmChanged 
                   className="min-h-[44px] px-5 py-2.5 text-sm font-semibold text-[#0B0D11] bg-[#E5A00D] rounded-lg hover:bg-[#F5B82E] inline-flex items-center gap-2 transition-colors cursor-pointer"
                 >
                   <Star className="w-4 h-4" aria-hidden="true" />
-                  {film.userReview ? 'Edit your review' : film.reviewCount === 0 ? 'Be the first to review' : 'Rate this film'}
+                  {myReview ? 'Edit your review' : film.reviewCount === 0 ? 'Be the first to review' : 'Rate this film'}
                 </button>
               )}
               <button
@@ -363,13 +381,13 @@ export default function FilmDetailView({ slug, backLabel, onBack, onFilmChanged 
                 disabled={watchlistBusy}
                 onClick={() => void handleToggleWatchlist()}
                 className={`min-h-[44px] px-4 py-2.5 text-sm font-medium rounded-lg border inline-flex items-center gap-2 transition-colors cursor-pointer ${
-                  film.inWatchlist
+                  isSaved(film.tmdbId)
                     ? 'border-[#E5A00D]/50 text-[#F5B82E] hover:bg-[#E5A00D]/15'
                     : 'border-white/15 text-[#D4D4D8] hover:text-white hover:border-white/40'
                 }`}
               >
-                {film.inWatchlist ? <Check className="w-4 h-4" /> : <Bookmark className="w-4 h-4" />}
-                {film.inWatchlist ? 'In Watchlist' : 'Add to Watchlist'}
+                {isSaved(film.tmdbId) ? <Check className="w-4 h-4" /> : <Bookmark className="w-4 h-4" />}
+                {isSaved(film.tmdbId) ? 'In Watchlist' : 'Add to Watchlist'}
               </button>
             </div>
 
@@ -463,7 +481,7 @@ export default function FilmDetailView({ slug, backLabel, onBack, onFilmChanged 
               <div className="flex items-center justify-between gap-4 pb-4 border-b border-white/10">
                 <div>
                   <h2 className="font-display text-2xl font-semibold text-white">
-                    {film.userReview ? 'Update Your Review' : 'Write a Review'}
+                    {myReview ? 'Update Your Review' : 'Write a Review'}
                   </h2>
                   <p className="text-xs text-[#A1A1AA] mt-1">
                     {user
@@ -472,7 +490,7 @@ export default function FilmDetailView({ slug, backLabel, onBack, onFilmChanged 
                   </p>
                 </div>
 
-                {film.userReview && user && (
+                {myReview && user && (
                   <button
                     type="button"
                     disabled={deletingReview}
@@ -518,7 +536,7 @@ export default function FilmDetailView({ slug, backLabel, onBack, onFilmChanged 
                   >
                     {savingReview
                       ? 'Saving...'
-                      : film.userReview
+                      : myReview
                         ? 'Save Changes'
                         : 'Publish Review'}
                   </button>
@@ -565,7 +583,7 @@ export default function FilmDetailView({ slug, backLabel, onBack, onFilmChanged 
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-2 text-sm">
                           <span className="font-semibold text-white">{review.author.name}</span>
-                          {review.isOwner && (
+                          {review.id === myReview?.id && (
                             <>
                               <span aria-hidden="true" className="text-[#A1A1AA]">·</span>
                               <span className="text-xs font-medium text-[#E5A00D]">Your review</span>
@@ -584,7 +602,7 @@ export default function FilmDetailView({ slug, backLabel, onBack, onFilmChanged 
                       <p className="mt-3 text-base text-[#E4E4E7] leading-relaxed max-w-prose whitespace-pre-line">
                         {review.comment}
                       </p>
-                      {!review.isOwner && (
+                      {review.id !== myReview?.id && (
                         <button
                           type="button"
                           aria-label={`Report ${review.author.name}’s review`}

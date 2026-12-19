@@ -112,6 +112,16 @@ test('saving while signed out finishes after signing in, and removing can be und
   await expect(page.getByRole('heading', { name: 'Your watchlist is empty' })).toBeVisible();
   await page.getByRole('button', { name: 'Undo' }).click();
   await expect(page.getByRole('heading', { name: 'Test Film 3' })).toBeVisible();
+
+  // Every page agrees on what is saved, without loading the list again.
+  const nav = page.getByRole('navigation', { name: 'Primary navigation' });
+  await nav.getByRole('link', { name: 'Browse' }).click();
+  await expect(page.getByRole('button', { name: 'Remove Test Film 3 from watchlist' })).toBeVisible();
+  await page.getByRole('link', { name: 'Test Film 3', exact: true }).click();
+  await page.getByRole('button', { name: 'In Watchlist' }).click();
+  await expect(page.getByRole('button', { name: 'Add to Watchlist' })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole('button', { name: 'Add Test Film 3 to watchlist' })).toBeVisible();
 });
 
 test('a review can be written and deleted', async ({ page }) => {
@@ -122,6 +132,10 @@ test('a review can be written and deleted', async ({ page }) => {
   await page.getByLabel('Written Review').fill('Worth watching.');
   await page.getByRole('button', { name: 'Publish Review' }).click();
   await expect(page.getByRole('article').getByText('Worth watching.')).toBeVisible();
+  // Your own review comes back after a reload, though the rest of the page is the same for everyone.
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Edit your review' })).toBeVisible();
+  await expect(page.getByLabel('Written Review')).toHaveValue('Worth watching.');
   await page.getByRole('button', { name: 'Delete', exact: true }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Delete Review' }).click();
   await expect(page.getByText('Your review has been removed.')).toBeVisible();

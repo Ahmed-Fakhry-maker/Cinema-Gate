@@ -1,6 +1,7 @@
 import { AlertCircle, Bookmark, ChevronLeft, ChevronRight, RefreshCw, Search, Star } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
+import { useWatchlist } from '../context/WatchlistContext.tsx';
 import type { FilmSummary } from '../types/cinema.ts';
 import { filmPath } from '../lib/routes.ts';
 import { AppLink } from './AppLink.tsx';
@@ -58,6 +59,7 @@ export function CatalogueView({
   onToggleWatchlist,
 }: CatalogueViewProps) {
   const [busySlug, setBusySlug] = useState<string | null>(null);
+  const { isSaved } = useWatchlist();
 
   const safeFilms = Array.isArray(films) ? films : [];
   const cardGenres = useMemo(
@@ -244,15 +246,15 @@ export function CatalogueView({
                           disabled={busySlug === film.slug}
                           onClick={() => void handleWatchlistClick(film)}
                           aria-label={
-                            film.inWatchlist
+                            isSaved(film.tmdbId)
                               ? `Remove ${film.title} from watchlist`
                               : `Add ${film.title} to watchlist`
                           }
                           className={`-mr-2.5 w-11 h-11 rounded-md inline-flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
-                            film.inWatchlist ? 'text-[#F5B82E] hover:bg-[#E5A00D]/15' : 'text-[#A1A1AA] hover:text-white hover:bg-white/10'
+                            isSaved(film.tmdbId) ? 'text-[#F5B82E] hover:bg-[#E5A00D]/15' : 'text-[#A1A1AA] hover:text-white hover:bg-white/10'
                           }`}
                         >
-                          <Bookmark className={`w-4 h-4 ${film.inWatchlist ? 'fill-current' : ''}`} aria-hidden="true" />
+                          <Bookmark className={`w-4 h-4 ${isSaved(film.tmdbId) ? 'fill-current' : ''}`} aria-hidden="true" />
                         </button>
                       </div>
                     </div>
