@@ -10,6 +10,7 @@ import { NotFoundView } from './components/NotFoundView.tsx';
 import { Recommendations } from './components/Recommendations.tsx';
 import { AuthProvider, useAuth } from './context/AuthContext.tsx';
 import { ToastProvider, useToast } from './context/ToastContext.tsx';
+import { useWatchlist, WatchlistProvider } from './context/WatchlistContext.tsx';
 import { applyAnalyticsChoice, savedAnalyticsChoice } from './lib/analytics.ts';
 import { api } from './lib/api.ts';
 import { useNavigation, useScrollRestoration } from './lib/navigation.ts';
@@ -29,6 +30,7 @@ const FilmChatbot = lazy(() => import('./components/FilmChatbot.tsx'));
 function CinemaAppShell() {
   const { user, loading: authLoading, authModalOpen, openAuthModal } = useAuth();
   const showToast = useToast();
+  const { isSaved, markSaved } = useWatchlist();
   const { entry, navigate } = useNavigation();
   const route = parseRoute(entry.pathname);
   const onCatalogue = route.view === 'catalogue';
@@ -111,7 +113,7 @@ function CinemaAppShell() {
     if (authLoading || !catalogueOpened.current) return;
     void fetchCatalogue();
     return () => { catalogueRequest.current++; };
-  }, [fetchCatalogue, authLoading, user?.id, catalogueOpened.current]);
+  }, [fetchCatalogue, authLoading, catalogueOpened.current]);
 
   const handleFilmChanged = () => {
     setRecommendationRevision((revision) => revision + 1);
@@ -170,31 +172,25 @@ function CinemaAppShell() {
       if (!user) {
         openAuthModal('login', () => {
           void api.addToWatchlist(film.slug).then(() => {
+            markSaved(film.tmdbId, true);
             showToast(`${film.title} is on your watchlist.`);
             setRecommendationRevision((revision) => revision + 1);
-            return fetchCatalogue();
           }).catch(reportError);
         });
         return;
       }
 
       try {
-        if (film.inWatchlist) {
-          await api.removeFromWatchlist(film.slug);
-        } else {
-          await api.addToWatchlist(film.slug);
-        }
-        setFilms((prev) =>
-          prev.map((item) =>
-            item.slug === film.slug ? { ...item, inWatchlist: !film.inWatchlist } : item,
-          ),
-        );
+        const saved = isSaved(film.tmdbId);
+        if (saved) await api.removeFromWatchlist(film.slug);
+        else await api.addToWatchlist(film.slug);
+        markSaved(film.tmdbId, !saved);
         setRecommendationRevision((revision) => revision + 1);
       } catch (err) {
         reportError(err);
       }
     },
-    [user, openAuthModal, fetchCatalogue, showToast],
+    [user, openAuthModal, showToast, isSaved, markSaved],
   );
 
   let activeNav: ActiveRoute = 'catalogue';
@@ -336,7 +332,9 @@ export default function App() {
   return (
     <ToastProvider>
       <AuthProvider>
-        <CinemaAppShell />
+        <WatchlistProvider>
+          <CinemaAppShell />
+        </WatchlistProvider>
       </AuthProvider>
     </ToastProvider>
   );

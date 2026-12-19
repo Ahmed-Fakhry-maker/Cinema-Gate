@@ -42,6 +42,7 @@ function flakyStorage() {
     },
     getFilmReviews: () => respond({ ...summary, reviews: [], nextCursor: null, ratingCounts: countRatings([3, 5]), userReview: null }),
     listPage: () => respond({ reviews: [], nextCursor: null }),
+    getUserReview: () => respond(null),
     listRatedFilms: () => respond([]),
     getSummaries: (ids) => { state.summaryReads++; return respond(new Map(ids.map((id) => [id, summary]))); },
     save: async () => { throw new Error('not used'); },
@@ -55,6 +56,7 @@ function flakyStorage() {
     add: async (uid, key) => respond(await memory.add(uid, key)),
     remove: async (uid, key) => respond(await memory.remove(uid, key)),
     removeAll: async (uid) => respond(await memory.removeAll(uid)),
+    count: async (uid) => respond(await memory.count(uid)),
   };
   return { state, reviewStore, watchlistStore };
 }
@@ -208,7 +210,10 @@ test('reviews load in pages without gaps or repeats, with totals for every revie
     assert.equal(film.averageRating, 3);
     assert.deepEqual(film.ratingCounts, { 1: 9, 2: 9, 3: 9, 4: 9, 5: 9 });
     assert.equal(film.reviews.length, 20);
-    assert.equal(film.userReview.comment, 'review 0', 'your own review is found even on a later page');
+    assert.equal(film.userReview, undefined);
+    const mine = await (await fetch(`${base}/mine`, oldest)).json();
+    assert.equal(mine.review.comment, 'review 0', 'your own review is found even on a later page');
+    assert.equal((await fetch(`${base}/mine`)).status, 401);
 
     const comments = film.reviews.map((review: { comment: string }) => review.comment);
     for (let cursor = film.reviewsCursor; cursor;) {
@@ -236,4 +241,98 @@ test('TMDB requests have a time limit and incomplete responses are reported clea
   });
   await assert.rejects(client.getMovieDetail(550), (err) => err instanceof TmdbApiError && err.code === 'TMDB_REQUEST_FAILED');
   assert.ok(signals.length > 0 && signals.every((signal) => signal instanceof AbortSignal));
+});
+
+test('a long watchlist loads every film without flooding TMDB, and shows the ones TMDB could not send', async (t) => {
+  t.mock.method(console, 'error', () => undefined);
+  const watchlistStore = createMemoryWatchlistStore();
+  const ids = Array.from({ length: 200 }, (_, index) => 1000 + index);
+  for (const id of ids) await watchlistStore.add('elena', String(id));
+  let active = 0;
+  let peak = 0;
+  const attempts = new Map<number, number>();
+  const getMovieDetail = async (id: number) => {
+    active++;
+    peak = Math.max(peak, active);
+    try {
+      await pause(2);
+      const attempt = (attempts.get(id) ?? 0) + 1;
+      attempts.set(id, attempt);
+      // Every tenth film fails once, as TMDB does when asked too fast; one film never arrives.
+      if (id === 1007 || (id % 10 === 0 && attempt === 1)) {
+        throw new TmdbApiError('TMDB_REQUEST_FAILED', 502, 'Too many requests.');
+      }
+      return { ...MOVIE, tmdbId: id, slug: String(id), title: `Film ${id}` };
+    } finally {
+      active--;
+    }
+  };
+  await withApp({ watchlistStore, tmdbClient: { ...tmdbClient, getMovieDetail } }, async (get) => {
+    const { status, body } = await get('/api/watchlist', signedIn);
+    assert.equal(status, 200);
+    assert.equal(body.watchlist.length, 200, 'no film goes missing');
+    assert.ok(peak <= 10, `at most 10 TMDB requests at once, saw ${peak}`);
+    const missing = body.watchlist.filter((film: { detailsMissing?: boolean }) => film.detailsMissing);
+    assert.deepEqual(missing.map((film: { slug: string }) => film.slug), ['1007']);
+    assert.equal(body.watchlist.find((film: { slug: string }) => film.slug === '1010').title, 'Film 1010');
+
+    // A film shown without its details can still be removed.
+    assert.equal((await get('/api/watchlist/1007', { ...signedIn, method: 'DELETE' })).status, 200);
+    assert.equal((await get('/api/watchlist/keys', signedIn)).body.keys.length, 199);
+  });
+});
+
+test('a watchlist holds at most 500 films', async () => {
+  const watchlistStore = createMemoryWatchlistStore();
+  for (let id = 1; id <= 500; id++) await watchlistStore.add('elena', String(id));
+  await withApp({ watchlistStore }, async (get) => {
+    const post = (id: number) => get(`/api/watchlist/${id}`, { ...signedIn, method: 'POST' });
+    const full = await post(550);
+    assert.equal(full.status, 409);
+    assert.equal(full.body.code, 'WATCHLIST_FULL');
+    assert.equal((await post(1)).status, 201, 'saving a film already there still works');
+    assert.equal((await get('/api/watchlist/1', { ...signedIn, method: 'DELETE' })).status, 200);
+    assert.equal((await post(550)).status, 201);
+    const keys = await get('/api/watchlist/keys', signedIn);
+    assert.equal(keys.body.keys.length, 500);
+    assert.equal(keys.body.limit, 500);
+    assert.equal((await get('/api/watchlist/keys')).status, 401);
+  });
+});
+
+test('pages that are the same for everyone can be kept by Vercel, and personal ones cannot', async (t) => {
+  t.mock.method(console, 'error', () => undefined);
+  const { state, ...stores } = flakyStorage();
+  await stores.watchlistStore.add('elena', '550');
+  const db = createDatabase(':memory:');
+  const server = createApp(db, {
+    tmdbClient,
+    verifyIdToken: async (uid) => ({ uid, email: `${uid}@cinemagate.example`, name: uid, emailVerified: true }),
+    optionalReads: { timeoutMs: 100, pauseMs: 60 },
+    ...stores,
+  }).listen(0, '127.0.0.1');
+  try {
+    await once(server, 'listening');
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const read = async (path: string, init?: RequestInit) => {
+      const response = await fetch(base + path, init);
+      return { cache: response.headers.get('cache-control') ?? '', body: await response.text() };
+    };
+    for (const path of ['/api/films', '/api/films/550', '/api/films/550/reviews?cursor=' + encodeURIComponent('2026-01-01T00:00:00.000Z|abc1'), '/api/home', '/api/chat?message=help']) {
+      const visitor = await read(path);
+      const member = await read(path, signedIn);
+      assert.match(visitor.cache, /^public, .*s-maxage=\d+/, `${path} can be shared`);
+      assert.equal(member.body, visitor.body, `${path} says nothing about who asked`);
+    }
+    for (const path of ['/api/watchlist/keys', '/api/films/550/mine', '/api/watchlist', '/api/recommendations']) {
+      assert.match((await read(path, signedIn)).cache, /no-store/, `${path} stays private`);
+    }
+    // A page missing its reviews is not kept, so the next visitor gets them once storage is back.
+    state.mode = 'fails';
+    assert.doesNotMatch((await read('/api/films/550')).cache, /public/);
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    db.close();
+  }
 });

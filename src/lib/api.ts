@@ -15,9 +15,10 @@ export class ApiError extends Error {
   }
 }
 
-async function send(url: string, options?: RequestInit): Promise<Response> {
+/** `shared` requests are the same for everyone, so they go without the sign-in and can come from Vercel's copies. */
+async function send(url: string, options?: RequestInit, shared = false): Promise<Response> {
   // The SDK returns a cached token and refreshes it shortly before expiry.
-  const idToken = await firebaseAuth.currentUser?.getIdToken();
+  const idToken = shared ? undefined : await firebaseAuth.currentUser?.getIdToken();
   return fetch(url, {
     ...options,
     headers: {
@@ -28,8 +29,8 @@ async function send(url: string, options?: RequestInit): Promise<Response> {
   });
 }
 
-async function request<T>(url: string, options?: RequestInit): Promise<T> {
-  const res = await send(url, options).catch((err: unknown) => {
+async function request<T>(url: string, options?: RequestInit, shared = false): Promise<T> {
+  const res = await send(url, options, shared).catch((err: unknown) => {
     // Browsers and Firebase describe a lost connection in developer terms.
     if (err instanceof TypeError || (err as { code?: string } | null)?.code === 'auth/network-request-failed') {
       throw new Error('We couldn’t reach Cinema Gate. Check your connection and try again.');
@@ -45,9 +46,9 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
 }
 
 export const api = {
-  getHome: () => request<HomeResponse>('/api/home'),
+  getHome: () => request<HomeResponse>('/api/home', undefined, true),
   chat: (message: string, signal: AbortSignal) =>
-    request<FilmChatResponse>(`/api/chat?${new URLSearchParams({ message })}`, { signal }),
+    request<FilmChatResponse>(`/api/chat?${new URLSearchParams({ message })}`, { signal }, true),
   getMe: () => request<{ user: User | null }>('/api/auth/me'),
   /** Deletes the reviews and watchlist. Needs a sign-in from the last few minutes. */
   deleteAccountData: () => request<{ ok: boolean }>('/api/account', { method: 'DELETE' }),
@@ -63,14 +64,21 @@ export const api = {
     const qs = query.toString();
     return request<{ films: FilmSummary[]; genres: string[]; page: number; totalPages: number; maxPage?: number }>(
       `/api/films${qs ? `?${qs}` : ''}`,
+      undefined,
+      true,
     );
   },
 
-  getFilmDetail: (slug: string) => request<{ film: FilmDetail }>(`/api/films/${encodeURIComponent(slug)}`),
+  /** `fresh` skips the shared copy, to show a change this person just made. */
+  getFilmDetail: (slug: string, fresh = false) =>
+    request<{ film: FilmDetail }>(`/api/films/${encodeURIComponent(slug)}${fresh ? `?fresh=${Date.now()}` : ''}`, undefined, true),
+  getMyReview: (slug: string) => request<{ review: ReviewItem | null }>(`/api/films/${encodeURIComponent(slug)}/mine`),
 
   getReviews: (slug: string, cursor: string) =>
     request<{ reviews: ReviewItem[]; nextCursor: string | null }>(
       `/api/films/${encodeURIComponent(slug)}/reviews?${new URLSearchParams({ cursor })}`,
+      undefined,
+      true,
     ),
 
   saveReview: (slug: string, payload: { rating: number; comment: string }) =>
@@ -103,6 +111,7 @@ export const api = {
   removeReportedReview: (id: ReviewItem['id']) =>
     request<{ ok: boolean }>(`/api/moderation/reviews/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
+  getWatchlistKeys: () => request<{ keys: string[]; limit: number }>('/api/watchlist/keys'),
   getWatchlist: () => request<{ watchlist: WatchlistEntry[] }>('/api/watchlist'),
 
   /** `addedAt` puts a film back in its old place when undoing a removal. */

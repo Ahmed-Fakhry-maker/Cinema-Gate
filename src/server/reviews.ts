@@ -33,6 +33,8 @@ export interface ReviewStore {
   /** Totals, the newest page of reviews, and the signed-in user's own review. */
   getFilmReviews(tmdbId: number, uid?: string): Promise<FilmReviews>;
   listPage(tmdbId: number, cursor: ReviewCursor, uid?: string): Promise<ReviewPage>;
+  /** The signed-in person's review of a film, wherever it falls in the pages. */
+  getUserReview(tmdbId: number, uid: string): Promise<ReviewItem | null>;
   listRatedFilms(uid: string): Promise<FilmRating[]>;
   getSummaries(tmdbIds: number[]): Promise<Map<number, RatingSummary>>;
   save(uid: string, input: ReviewInput): Promise<RatingSummary & { review: ReviewItem }>;
@@ -186,6 +188,10 @@ export function createFirestoreReviewStore(db: Firestore): ReviewStore {
       };
     },
     listPage: (tmdbId, cursor, uid) => readPage(tmdbId, uid, cursor),
+    async getUserReview(tmdbId, uid) {
+      const own = await filmRef(tmdbId).collection('reviews').doc(authorKey(uid)).get();
+      return own.exists ? toReview(own.id, own.data() as StoredReview, true) : null;
+    },
     async listRatedFilms(uid) {
       const snap = await ratedFilms(uid).orderBy('updatedAt', 'desc').get();
       return snap.docs.map((doc) => doc.data() as FilmRating);

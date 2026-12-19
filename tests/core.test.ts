@@ -137,8 +137,12 @@ it('shares reviews, saves, and recommendations across fresh server instances', {
     assert.deepEqual((await (await request(1, '/api/recommendations', MARCUS)).json()).recommendations, []);
 
     const { film } = await (await request(1, '/api/films/550')).json();
-    assert.equal(film.userReview.rating, 5);
-    assert.equal(film.userReview.isOwner, true);
+    assert.equal(film.userReview, undefined, 'film pages are the same for everyone');
+    const mine = (await (await request(1, '/api/films/550/mine')).json()).review;
+    assert.equal(mine.rating, 5);
+    assert.equal(mine.isOwner, true);
+    assert.equal((await (await request(1, '/api/films/550/mine', MARCUS)).json()).review, null);
+    assert.deepEqual((await (await request(2, '/api/watchlist/keys')).json()).keys, ['27205']);
     assert.equal((await (await request(1, '/api/watchlist')).json()).watchlist[0].tmdbId, 27205);
     assert.equal((await request(1, reviewUrl, MARCUS, 'DELETE')).status, 404);
 
@@ -160,10 +164,11 @@ it('shares reviews, saves, and recommendations across fresh server instances', {
     assert.equal(popular.averageRating, 2.9);
     assert.deepEqual(popular.ratingCounts, { 1: 5, 2: 5, 3: 5, 4: 5, 5: 4 });
     assert.equal(popular.reviews.length, 20);
-    assert.equal(popular.userReview.comment, 'review 0');
+    const firstReview = (await (await request(0, '/api/films/27205/mine', firstReader)).json()).review;
+    assert.equal(firstReview.comment, 'review 0', 'your own review is found even on a later page');
     const older = await (await request(1, `/api/films/27205/reviews?${new URLSearchParams({ cursor: popular.reviewsCursor })}`, firstReader)).json();
     assert.deepEqual(older.reviews.map((review: { comment: string }) => review.comment), ['review 3', 'review 2', 'review 1', 'review 0']);
-    assert.equal(older.reviews[3].isOwner, true);
+    assert.equal(older.reviews[3].id, firstReview.id);
     assert.equal(older.nextCursor, null);
 
     // The home page has one review per film, newest first, and counts every review.
@@ -211,7 +216,7 @@ it('shares reviews, saves, and recommendations across fresh server instances', {
     assert.equal((await request(2, '/api/account', firstReader, 'DELETE')).status, 200);
     const remaining = (await (await request(2, '/api/films/27205', firstReader)).json()).film;
     assert.equal(remaining.reviewCount, 22);
-    assert.equal(remaining.userReview, null);
+    assert.equal((await (await request(2, '/api/films/27205/mine', firstReader)).json()).review, null);
     assert.equal((await (await request(2, '/api/films/550')).json()).film.averageRating, 3);
     assert.deepEqual((await (await request(2, '/api/watchlist', firstReader)).json()).watchlist, []);
     const traces = await getFirestore(apps[0]).collection('users').doc('uid-reader-0').listCollections();
