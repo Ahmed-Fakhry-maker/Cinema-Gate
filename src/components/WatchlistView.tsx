@@ -147,7 +147,7 @@ export default function WatchlistView({ onOpenFilm, onBrowseCatalogue, onWatchli
             Your watchlist is empty
           </h2>
           <p className="text-sm sm:text-base text-[#A1A1AA] mt-2 leading-relaxed">
-            Browse movies on Cinema Gate and click "Save" on any title you want to watch later.
+            Films you plan to watch and review go here. Choose “Add to Watchlist” on any film’s page.
           </p>
           <button
             type="button"

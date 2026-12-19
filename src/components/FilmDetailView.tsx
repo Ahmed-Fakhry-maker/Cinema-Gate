@@ -3,6 +3,7 @@ import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from 'rea
 import { useAuth } from '../context/AuthContext.tsx';
 import { useToast } from '../context/ToastContext.tsx';
 import { api } from '../lib/api.ts';
+import { formatDate } from '../lib/dates.ts';
 import { tmdbImage } from '../lib/images.ts';
 import type { FilmDetail, ReviewItem } from '../types/cinema.ts';
 import { ConfirmDialog } from './ConfirmDialog.tsx';
@@ -17,17 +18,6 @@ interface FilmDetailViewProps {
   backLabel: string;
   onBack: () => void;
   onFilmChanged: () => void;
-}
-
-function formatDate(dateString: string): string {
-  const isoCandidate = dateString.includes('T') ? dateString : dateString.replace(' ', 'T') + 'Z';
-  const parsed = new Date(isoCandidate);
-  if (Number.isNaN(parsed.getTime())) return dateString;
-  return parsed.toLocaleDateString('en-US', {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-  });
 }
 
 export default function FilmDetailView({ slug, backLabel, onBack, onFilmChanged }: FilmDetailViewProps) {
@@ -131,6 +121,25 @@ export default function FilmDetailView({ slug, backLabel, onBack, onFilmChanged 
       setWatchlistBusy(false);
     }
   };
+
+  // Moves to the review form. Someone signing in first gets there once the page has loaded again for them.
+  const [goToForm, setGoToForm] = useState(false);
+  const ratingForm = useRef<HTMLFormElement>(null);
+  const handleRate = () => {
+    if (user) setGoToForm(true);
+    else openAuthModal('login', () => setGoToForm(true));
+  };
+  useEffect(() => {
+    const form = ratingForm.current;
+    if (!goToForm || loading || !form) return;
+    // Signing in is about to replace this form with a freshly loaded one, which cancels this and starts it again.
+    const timer = setTimeout(() => {
+      setGoToForm(false);
+      form.querySelector<HTMLInputElement>('input:checked, input')?.focus({ preventScroll: true });
+      form.scrollIntoView({ block: 'center' });
+    }, 50);
+    return () => clearTimeout(timer);
+  }, [goToForm, loading, film, user]);
 
   const handleSubmitReview = async (e: FormEvent) => {
     e.preventDefault();
@@ -273,32 +282,8 @@ export default function FilmDetailView({ slug, backLabel, onBack, onFilmChanged 
       {/* Poster & Details Overlap */}
       <div className="max-w-7xl mx-auto px-4 sm:px-8 -mt-24 sm:-mt-32 relative z-10">
         <section className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
-          <div className="lg:col-span-3 max-w-[260px] mx-auto lg:max-w-none w-full">
+          <div className="lg:col-span-3 max-w-[160px] sm:max-w-[220px] lg:max-w-none w-full">
             <FilmPoster large posterUrl={film.posterUrl} title={film.title} releaseYear={film.releaseYear} />
-
-            <button
-              type="button"
-              disabled={watchlistBusy}
-              onClick={() => void handleToggleWatchlist()}
-              className={`mt-4 w-full min-h-[44px] px-4 py-2.5 text-sm font-semibold rounded-lg border inline-flex items-center justify-center gap-2 transition-colors duration-150 cursor-pointer ${
-                film.inWatchlist
-                  ? 'bg-[#E5A00D]/15 border-[#E5A00D]/50 text-[#F5B82E] hover:bg-[#E5A00D]/25'
-                  : 'bg-[#E5A00D] border-[#E5A00D] text-[#0B0D11] hover:bg-[#F5B82E]'
-              }`}
-            >
-              {film.inWatchlist ? (
-                <>
-                  <Check className="w-4 h-4" />
-                  <span>In Watchlist</span>
-                </>
-              ) : (
-                <>
-                  <Bookmark className="w-4 h-4" />
-                  <span>Add to Watchlist</span>
-                </>
-              )}
-            </button>
-            {film.trailerKey && <FilmTrailer key={film.trailerKey} videoKey={film.trailerKey} title={film.title} />}
           </div>
 
           <div className="lg:col-span-9 lg:pt-16">
@@ -324,22 +309,76 @@ export default function FilmDetailView({ slug, backLabel, onBack, onFilmChanged 
               <p className="mt-2 text-base sm:text-lg italic text-[#A1A1AA]">"{film.tagline}"</p>
             )}
 
-            <div className="mt-5 flex flex-wrap items-center gap-6">
+            <dl className="mt-6 flex flex-wrap gap-x-10 gap-y-5">
+              <div>
+                <dt className="text-xs uppercase tracking-wider text-[#A1A1AA]">Member rating</dt>
+                <dd className="mt-1.5">
+                  {film.averageRating !== null ? (
+                    <>
+                      <span className="flex items-center gap-2">
+                        <Star className="w-6 h-6 fill-[#E5A00D] text-[#E5A00D]" aria-hidden="true" />
+                        <span className="font-mono text-3xl font-semibold text-white tabular-nums">{film.averageRating.toFixed(1)}</span>
+                        <span className="text-sm text-[#A1A1AA]">/ 5</span>
+                      </span>
+                      <span className="mt-1 block text-xs text-[#A1A1AA] tabular-nums">
+                        {film.reviewCount.toLocaleString('en-US')} {film.reviewCount === 1 ? 'review' : 'reviews'}
+                      </span>
+                    </>
+                  ) : (
+                    <span className="block py-1.5 text-base text-[#D4D4D8]">
+                      {film.reviewsUnavailable ? 'Temporarily unavailable' : 'No reviews yet'}
+                    </span>
+                  )}
+                </dd>
+              </div>
               {film.tmdbRating !== null && (
-                <div className="inline-flex items-center gap-2">
-                  <Star className="w-4 h-4 fill-[#E5A00D] text-[#E5A00D]" />
-                  <span className="font-mono text-sm font-semibold text-white tabular-nums">
-                    {film.tmdbRating.toFixed(1)}
-                  </span>
-                  <span className="text-xs text-[#A1A1AA] tabular-nums">
-                    TMDB ({film.tmdbVoteCount.toLocaleString()} votes)
-                  </span>
+                <div>
+                  <dt className="text-xs uppercase tracking-wider text-[#A1A1AA]">TMDB rating</dt>
+                  <dd className="mt-1.5">
+                    <span className="flex items-baseline gap-2">
+                      <span className="font-mono text-3xl font-semibold text-[#D4D4D8] tabular-nums">{film.tmdbRating.toFixed(1)}</span>
+                      <span className="text-sm text-[#A1A1AA]">/ 10</span>
+                    </span>
+                    <span className="mt-1 block text-xs text-[#A1A1AA] tabular-nums">
+                      {film.tmdbVoteCount.toLocaleString('en-US')} votes
+                    </span>
+                  </dd>
                 </div>
               )}
+            </dl>
 
+            <div className="mt-6 flex flex-wrap items-center gap-3">
               {!film.reviewsUnavailable && (
-                <StarRatingDisplay rating={film.averageRating} reviewCount={film.reviewCount} size="md" />
+                <button
+                  type="button"
+                  onClick={handleRate}
+                  className="min-h-[44px] px-5 py-2.5 text-sm font-semibold text-[#0B0D11] bg-[#E5A00D] rounded-lg hover:bg-[#F5B82E] inline-flex items-center gap-2 transition-colors cursor-pointer"
+                >
+                  <Star className="w-4 h-4" aria-hidden="true" />
+                  {film.userReview ? 'Edit your review' : film.reviewCount === 0 ? 'Be the first to review' : 'Rate this film'}
+                </button>
               )}
+              <button
+                type="button"
+                disabled={watchlistBusy}
+                onClick={() => void handleToggleWatchlist()}
+                className={`min-h-[44px] px-4 py-2.5 text-sm font-medium rounded-lg border inline-flex items-center gap-2 transition-colors cursor-pointer ${
+                  film.inWatchlist
+                    ? 'border-[#E5A00D]/50 text-[#F5B82E] hover:bg-[#E5A00D]/15'
+                    : 'border-white/15 text-[#D4D4D8] hover:text-white hover:border-white/40'
+                }`}
+              >
+                {film.inWatchlist ? <Check className="w-4 h-4" /> : <Bookmark className="w-4 h-4" />}
+                {film.inWatchlist ? 'In Watchlist' : 'Add to Watchlist'}
+              </button>
+            </div>
+
+            {/* Plot Brief */}
+            <div className="mt-7">
+              <h2 className="text-xs uppercase tracking-widest text-[#A1A1AA] font-medium">Overview</h2>
+              <p className="mt-3 text-base sm:text-[17px] text-[#E4E4E7] leading-relaxed max-w-prose">
+                {film.plotBrief}
+              </p>
             </div>
 
             {/* Metadata Grid */}
@@ -365,48 +404,15 @@ export default function FilmDetailView({ slug, backLabel, onBack, onFilmChanged 
                 </dd>
               </div>
             </dl>
-
-            {/* Plot Brief */}
-            <div className="mt-7">
-              <h2 className="text-xs uppercase tracking-widest text-[#A1A1AA] font-medium">Overview</h2>
-              <p className="mt-3 text-base sm:text-[17px] text-[#E4E4E7] leading-relaxed max-w-prose">
-                {film.plotBrief}
-              </p>
-            </div>
-
-            {/* Top Cast */}
-            {film.cast && film.cast.length > 0 && (
-              <div className="mt-8">
-                <h2 className="text-xs uppercase tracking-widest text-[#A1A1AA] font-medium">Featured Cast</h2>
-                <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-3">
-                  {film.cast.map((member) => (
-                    <div key={member.id} className="py-2 border-b border-white/10">
-                      <p className="text-sm font-medium text-white truncate">{member.name}</p>
-                      {member.character && (
-                        <p className="text-xs text-[#A1A1AA] truncate mt-0.5">{member.character}</p>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
           </div>
         </section>
 
         {/* Ratings & Reviews Section */}
-        <section className="mt-14 pt-12 border-t border-white/10 grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12">
+        <section id="reviews" aria-label="Ratings and reviews" className="mt-12 pt-10 border-t border-white/10 grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12">
           {/* Average Rating & Breakdown */}
           <div className="lg:col-span-4 space-y-6">
             <div>
-              <p className="text-xs uppercase tracking-widest text-[#A1A1AA] font-medium">
-                Cinema Gate Member Rating
-              </p>
-              <div className="mt-3 flex items-baseline gap-3">
-                <span className="font-mono text-5xl font-semibold text-white tabular-nums">
-                  {film.averageRating !== null ? film.averageRating.toFixed(1) : '—'}
-                </span>
-                <span className="text-sm text-[#A1A1AA] font-mono tabular-nums">/ 5.0</span>
-              </div>
+              <h2 className="font-display text-2xl font-semibold text-white">Rating breakdown</h2>
               <p className="text-sm text-[#A1A1AA] mt-1 tabular-nums">
                 {film.reviewsUnavailable
                   ? 'Member ratings are temporarily unavailable.'
@@ -480,7 +486,7 @@ export default function FilmDetailView({ slug, backLabel, onBack, onFilmChanged 
               </div>
 
               {user ? (
-                <form onSubmit={handleSubmitReview} className="mt-5 space-y-5">
+                <form ref={ratingForm} onSubmit={handleSubmitReview} className="mt-5 space-y-5">
                   <div>
                     <span aria-hidden="true" className="block text-sm font-medium text-[#E4E4E7] mb-1.5">Your Rating</span>
                     <StarRatingInput value={rating} onChange={setRating} disabled={savingReview} />
@@ -612,6 +618,32 @@ export default function FilmDetailView({ slug, backLabel, onBack, onFilmChanged 
           </div>
           )}
         </section>
+
+        {(film.cast?.length > 0 || film.trailerKey) && (
+          <section aria-labelledby="about-title" className="mt-14 pt-12 border-t border-white/10">
+            <h2 id="about-title" className="font-display text-2xl font-semibold text-white">More about this film</h2>
+            {film.cast?.length > 0 && (
+              <div className="mt-6">
+                <h3 className="text-xs uppercase tracking-widest text-[#A1A1AA] font-medium">Featured Cast</h3>
+                <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  {film.cast.map((member) => (
+                    <div key={member.id} className="py-2 border-b border-white/10">
+                      <p className="text-sm font-medium text-white truncate">{member.name}</p>
+                      {member.character && (
+                        <p className="text-xs text-[#A1A1AA] truncate mt-0.5">{member.character}</p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+            {film.trailerKey && (
+              <div className="mt-6 sm:max-w-60">
+                <FilmTrailer key={film.trailerKey} videoKey={film.trailerKey} title={film.title} />
+              </div>
+            )}
+          </section>
+        )}
       </div>
       <Suspense fallback={null}>
         {reporting && <ReportDialog review={reporting} onClose={() => setReporting(null)} />}

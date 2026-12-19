@@ -10,6 +10,7 @@ import {
 } from './auth.ts';
 import { upsertFilmFromTmdb } from './db.ts';
 import { createFilmChat } from './film-chat.ts';
+import { createHome } from './home.ts';
 import { limitPerMinute } from './rate-limit.ts';
 import { createSqliteReportStore, parseReviewId, type ReportStore } from './reports.ts';
 import { createOptionalReader, withTimeout } from './resilience.ts';
@@ -167,6 +168,7 @@ export function createApp(
   const isModerator = (req: AuthenticatedRequest) =>
     Boolean(req.user && req.email && moderatorEmails.has(req.email));
   const readOptional = createOptionalReader(options?.optionalReads);
+  const home = createHome(db, tmdb, reviewStore, readOptional, options?.optionalReads?.pauseMs);
   const app = express();
   // CSP is production-only: the Vite dev server relies on inline scripts and HMR websockets.
   app.use(
@@ -324,6 +326,21 @@ export function createApp(
     };
   }
 
+  /** Call after a review changes, so its film's rating and the home page are read again. */
+  function forgetRatings(tmdbId?: number): void {
+    if (tmdbId !== undefined) summaryCache.delete(tmdbId);
+    home.clear();
+  }
+
+  // Home: latest reviews and charts, the same for everyone
+  app.get('/api/home', async (_req, res) => {
+    try {
+      res.json(await home.get());
+    } catch (err) {
+      handleApiError(res, err, 'Unable to load the home page.');
+    }
+  });
+
   // Auth: Current user (sign-up/login/logout now happen in the browser via Firebase)
   app.get('/api/auth/me', (req, res) => {
     const authReq = req as AuthenticatedRequest;
@@ -342,10 +359,11 @@ export function createApp(
         await watchlist.removeAll(firebaseUid!);
         await reports.removeAll(firebaseUid!);
         if (reviewStore) {
-          for (const tmdbId of await reviewStore.removeAll(firebaseUid!)) summaryCache.delete(tmdbId);
+          for (const tmdbId of await reviewStore.removeAll(firebaseUid!)) forgetRatings(tmdbId);
         } else {
           db.prepare('DELETE FROM users WHERE id = ?').run(user!.id); // reviews go with it
         }
+        forgetRatings();
       })(), ACCOUNT_DELETION_TIMEOUT_MS);
       res.json({ ok: true });
     } catch (err) {
@@ -642,7 +660,7 @@ export function createApp(
         const saved = await reviewStore.save(authReq.firebaseUid!, {
           tmdbId: movie.tmdbId, title: movie.title, authorName: authReq.user!.name, rating, comment,
         });
-        summaryCache.delete(movie.tmdbId);
+        forgetRatings(movie.tmdbId);
         res.json(saved);
         return;
       }
@@ -657,6 +675,7 @@ export function createApp(
           updated_at = datetime('now')
       `,
       ).run(resolved.dbFilmId, userId, rating, comment);
+      forgetRatings();
 
       const summary = db
         .prepare('SELECT AVG(rating) AS average_rating, COUNT(id) AS review_count FROM reviews WHERE film_id = ?')
@@ -720,7 +739,7 @@ export function createApp(
           res.status(404).json({ error: 'No review found to delete.' });
           return;
         }
-        summaryCache.delete(numericId);
+        forgetRatings(numericId);
         res.json({ ok: true, ...summary });
       } catch (err) {
         handleApiError(res, err, 'Unable to delete review.');
@@ -743,6 +762,7 @@ export function createApp(
       return;
     }
 
+    forgetRatings();
     const summary = db
       .prepare('SELECT AVG(rating) AS average_rating, COUNT(id) AS review_count FROM reviews WHERE film_id = ?')
       .get(film.id) as { average_rating: number | null; review_count: number };
@@ -806,10 +826,11 @@ export function createApp(
         const target = parseReviewId(req.params.id);
         if (target) {
           await withTimeout(reviewStore.removeByAuthor(target.tmdbId, target.authorId), STORAGE_TIMEOUT_MS);
-          summaryCache.delete(target.tmdbId);
+          forgetRatings(target.tmdbId);
         }
       } else {
         db.prepare('DELETE FROM reviews WHERE id = ?').run(Number(req.params.id));
+        forgetRatings();
       }
       res.json({ ok: true }); // already gone counts as done
     } catch (err) {

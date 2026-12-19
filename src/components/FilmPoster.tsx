@@ -9,14 +9,36 @@ interface FilmPosterProps {
   className?: string;
   /** The main poster of a page: loaded at once and in full size. */
   large?: boolean;
+  /** A thumbnail beside text: downloaded small, with no title on the placeholder. */
+  small?: boolean;
 }
 
-export function FilmPoster({ posterUrl, title, releaseYear, className = '', large = false }: FilmPosterProps) {
+export function FilmPoster({ posterUrl, title, releaseYear, className = '', large = false, small = false }: FilmPosterProps) {
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     setFailed(false);
   }, [posterUrl]);
+
+  if (small) {
+    return (
+      <div className="aspect-[2/3] w-full overflow-hidden rounded-md bg-[#1A1F2B] border border-white/10 group-hover:border-[#E5A00D] transition-colors flex items-center justify-center">
+        {failed || !posterUrl ? (
+          <Film className="w-4 h-4 text-[#71717A]" strokeWidth={1.5} />
+        ) : (
+          <img
+            src={tmdbImage(posterUrl, 'w185')}
+            alt=""
+            loading="lazy"
+            decoding="async"
+            referrerPolicy="no-referrer"
+            onError={() => setFailed(true)}
+            className="w-full h-full object-cover"
+          />
+        )}
+      </div>
+    );
+  }
 
   if (failed || !posterUrl) {
     return (

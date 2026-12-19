@@ -105,3 +105,14 @@ export interface FilmChatResponse {
   genres: string[];
   groups: Array<{ category: string; films: ChatFilm[] }>;
 }
+
+export type HomeFilm = Pick<FilmSummary, 'tmdbId' | 'slug' | 'title' | 'releaseYear' | 'posterUrl'>;
+
+export interface HomeResponse {
+  /** One review per film, newest first. Long ones are shortened. */
+  latestReviews: Array<Pick<ReviewItem, 'id' | 'rating' | 'comment' | 'updatedAt'> & { authorName: string; film: HomeFilm }>;
+  mostReviewed: Array<HomeFilm & Pick<FilmSummary, 'averageRating' | 'reviewCount'>>;
+  topRated: Array<HomeFilm & Pick<FilmSummary, 'tmdbRating' | 'tmdbVoteCount'>>;
+  /** Review storage did not respond, so the lists of reviews are empty rather than known. */
+  reviewsUnavailable: boolean;
+}

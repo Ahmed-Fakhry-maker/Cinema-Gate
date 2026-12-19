@@ -5,7 +5,8 @@ import type { RatingCounts, ReviewItem } from '../types/cinema.ts';
 export const REVIEW_PAGE_SIZE = 20;
 
 export type RatingSummary = { averageRating: number | null; reviewCount: number };
-type RatingTotals = { sum: number; count: number };
+/** `lastReviewedAt` is missing from films last reviewed before it was added. */
+type RatingTotals = { sum: number; count: number; lastReviewedAt?: string };
 type FilmRating = { tmdbId: number; title: string; rating: number };
 type ReviewInput = FilmRating & { comment: string; authorName: string };
 /** `uid` is missing from reviews last saved before it was added, and never leaves the server. */
@@ -18,7 +19,17 @@ export type FilmReviews = RatingSummary & ReviewPage & {
   userReview: ReviewItem | null;
 };
 
+/** What the home page shows. `filmKey` is the film's TMDB id (its local id for old films without one). */
+export interface ReviewHighlights {
+  /** The newest review of each recently reviewed film, newest first. */
+  latest: Array<{
+    id: number | string; filmKey: number; title: string; rating: number; comment: string; updatedAt: string; authorName: string;
+  }>;
+  mostReviewed: Array<RatingSummary & { filmKey: number; title: string }>;
+}
+
 export interface ReviewStore {
+  getHighlights(latestLimit: number, filmLimit: number): Promise<ReviewHighlights>;
   /** Totals, the newest page of reviews, and the signed-in user's own review. */
   getFilmReviews(tmdbId: number, uid?: string): Promise<FilmReviews>;
   listPage(tmdbId: number, cursor: ReviewCursor, uid?: string): Promise<ReviewPage>;
@@ -112,13 +123,40 @@ export function createFirestoreReviewStore(db: Firestore): ReviewStore {
       const sum = totals.sum - old.rating;
       const count = totals.count - 1;
       tx.delete(review);
-      if (count) tx.set(film, { sum, count });
+      if (count) tx.set(film, { ...totals, sum, count });
       else tx.delete(film);
       return summarizeRatings(sum, count);
     });
   }
 
   const store: ReviewStore = {
+    async getHighlights(latestLimit, filmLimit) {
+      const films = db.collection('filmReviews');
+      const [recent, popular] = await Promise.all([
+        films.orderBy('lastReviewedAt', 'desc').limit(latestLimit).get(),
+        films.orderBy('count', 'desc').limit(filmLimit).get(),
+      ]);
+      // Starting from films needs no extra Firestore index. The most reviewed ones are included because
+      // films reviewed before `lastReviewedAt` existed are missing from the first list.
+      const ids = [...new Set([...recent.docs, ...popular.docs].map((doc) => doc.id))];
+      const newest = (await Promise.all(ids.map(async (id) =>
+        (await films.doc(id).collection('reviews').orderBy('updatedAt', 'desc').limit(1).get()).docs,
+      ))).flat().map((doc) => ({ id: doc.id, data: doc.data() as StoredReview }));
+      const titles = new Map(newest.map(({ data }) => [data.tmdbId, data.title]));
+      return {
+        latest: newest
+          .sort((a, b) => b.data.updatedAt.localeCompare(a.data.updatedAt))
+          .slice(0, latestLimit)
+          .map(({ id, data }) => ({
+            id: `${data.tmdbId}:${id}`, filmKey: data.tmdbId, title: data.title, rating: data.rating,
+            comment: data.comment, updatedAt: data.updatedAt, authorName: data.authorName,
+          })),
+        mostReviewed: popular.docs.map((doc) => {
+          const { sum, count } = doc.data() as RatingTotals;
+          return { filmKey: Number(doc.id), title: titles.get(Number(doc.id)) ?? '', ...summarizeRatings(sum, count) };
+        }),
+      };
+    },
     async getFilmReviews(tmdbId, uid) {
       const first = await readPage(tmdbId, uid);
       const mine = first.reviews.find((review) => review.isOwner) ?? null;
@@ -178,7 +216,7 @@ export function createFirestoreReviewStore(db: Firestore): ReviewStore {
         const sum = (totals?.sum ?? 0) - (old?.rating ?? 0) + input.rating;
         const count = (totals?.count ?? 0) + (old ? 0 : 1);
         tx.set(review, data);
-        tx.set(film, { sum, count });
+        tx.set(film, { sum, count, lastReviewedAt: updatedAt });
         tx.set(signal, { tmdbId: input.tmdbId, title: input.title, rating: input.rating, updatedAt });
         return { ...summarizeRatings(sum, count), review: toReview(id, data, true) };
       });

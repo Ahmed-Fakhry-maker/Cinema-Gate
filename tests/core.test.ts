@@ -166,6 +166,17 @@ it('shares reviews, saves, and recommendations across fresh server instances', {
     assert.equal(older.reviews[3].isOwner, true);
     assert.equal(older.nextCursor, null);
 
+    // The home page has one review per film, newest first, and counts every review.
+    const home = await (await request(1, '/api/home')).json();
+    assert.deepEqual(home.latestReviews.map((item: { comment: string }) => item.comment), ['review 23', 'Updated rating.']);
+    assert.equal(home.latestReviews[0].film.title, 'Inception');
+    assert.deepEqual(home.mostReviewed.map((item: { tmdbId: number; reviewCount: number }) => [item.tmdbId, item.reviewCount]), [[27205, 24], [550, 1]]);
+    assert.ok(!JSON.stringify(home).includes('uid-'), 'account ids stay on the server');
+    // Films last reviewed before the date was recorded still appear.
+    await getFirestore(apps[0]).collection('filmReviews').doc('550').set({ sum: 3, count: 1 });
+    const older2 = await (await request(0, '/api/home')).json();
+    assert.equal(older2.latestReviews.length, 2);
+
     // Reports count once per person, reach only moderators, and go when the review does.
     const reported = popular.reviews.find((review: { comment: string }) => review.comment === 'review 20');
     const reportUrl = `/api/reviews/${encodeURIComponent(reported.id)}/report`;
@@ -648,6 +659,34 @@ describe('Accounts and Moderation', () => {
 
 describe('Cinema Gate Core Flows', () => {
   const { db, apiFetch } = useApp();
+
+  it('shows the newest review of each film and the charts on the home page, and follows changes', async () => {
+    type Home = { latestReviews: Array<{ comment: string; authorName: string; film: { title: string } }>; mostReviewed: Array<{ title: string }>; topRated: unknown[] };
+    const getHome = async () => (await apiFetch('/api/home')).body as unknown as Home;
+    const write = (token: string, film: number, comment: string) =>
+      apiFetch(`/api/films/${film}/review`, { token, method: 'PUT', body: JSON.stringify({ rating: 4, comment }) });
+    const before = await getHome();
+    assert.deepEqual(before.latestReviews, []);
+    assert.equal(before.topRated.length, 2);
+
+    const [first, second] = ['uid-home-a|home-a@cinemagate.example|Ana', 'uid-home-b|home-b@cinemagate.example|Ben'];
+    await write(first, 550, 'First thoughts.');
+    await write(second, 550, `Long one. ${'🎬'.repeat(400)}`);
+    await write(first, 27205, 'Dreamy.');
+    const after = await getHome();
+    assert.equal(after.latestReviews.length, 2, 'one review per film');
+    assert.deepEqual(after.latestReviews.map((item) => item.film.title).sort(), ['Fight Club', 'Inception']);
+    const long = after.latestReviews.find((item) => item.film.title === 'Fight Club')!;
+    assert.equal(long.authorName, 'Ben');
+    assert.ok(long.comment.endsWith('🎬…') && long.comment.length < 700);
+    assert.equal(after.mostReviewed[0].title, 'Fight Club');
+    assert.ok(!JSON.stringify(after).includes('@cinemagate.example'), 'addresses stay private');
+
+    for (const [token, film] of [[first, 550], [second, 550], [first, 27205]] as const) {
+      assert.equal((await apiFetch(`/api/films/${film}/review`, { token, method: 'DELETE' })).status, 200);
+    }
+    assert.deepEqual((await getHome()).latestReviews, []);
+  });
 
   it('reports database readiness without authentication', async () => {
     const result = await apiFetch('/api/health');

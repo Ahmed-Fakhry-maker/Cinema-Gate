@@ -65,10 +65,11 @@ async function signIn(page: Page) {
 }
 
 test('browsing keeps filters, page, and scroll position', async ({ page }) => {
-  await open(page, '/?genre=Drama&page=2');
+  await open(page, '/?genre=Drama&page=2'); // an address from before the list moved
+  await expect(page).toHaveURL('/browse?genre=Drama&page=2');
   await expect(page.getByRole('heading', { name: 'Drama Movies' })).toBeVisible();
   await expect(films(page)).toHaveCount(5);
-  await page.goto('/');
+  await page.goto('/browse');
   await expect(films(page)).toHaveCount(60);
   const link = films(page).nth(40).getByRole('heading').getByRole('link');
   await link.scrollIntoViewIfNeeded();
@@ -82,10 +83,10 @@ test('browsing keeps filters, page, and scroll position', async ({ page }) => {
 });
 
 test('search finds a film and can be shared as a link', async ({ page }) => {
-  await open(page);
+  await open(page, '/browse');
   await page.getByLabel('Search movies').fill('spider');
   await expect(films(page)).toHaveCount(1);
-  await expect(page).toHaveURL('/?q=spider');
+  await expect(page).toHaveURL('/browse?q=spider');
   await page.reload();
   await expect(page.getByLabel('Search movies')).toHaveValue('spider');
   await expect(films(page).getByRole('heading')).toHaveText('Spider Garden');
@@ -101,7 +102,7 @@ test('film pages open directly, and unknown addresses say so', async ({ page }) 
 });
 
 test('saving while signed out finishes after signing in, and removing can be undone', async ({ page }) => {
-  await open(page);
+  await open(page, '/browse');
   await page.getByRole('button', { name: 'Add Test Film 3 to watchlist' }).click();
   await expect(page.getByLabel('Email Address')).toBeFocused();
   await signIn(page);
@@ -125,6 +126,36 @@ test('a review can be written and deleted', async ({ page }) => {
   await page.getByRole('dialog').getByRole('button', { name: 'Delete Review' }).click();
   await expect(page.getByText('Your review has been removed.')).toBeVisible();
   await expect(page.getByRole('article')).toHaveCount(0);
+});
+
+test('the home page leads from reviews to films, and new reviews appear on it', async ({ page }) => {
+  const id = test.info().project.name === 'phone' ? 50 : 51;
+  const words = `Stayed with me for days (${id}).`;
+  await open(page);
+  await expect(page.getByRole('heading', { level: 1, name: 'Film reviews and ratings' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Top rated on TMDB' })).toBeVisible();
+  await page.getByLabel('Find a film to review').fill(`Film ${id}`);
+  await page.getByRole('button', { name: 'Search', exact: true }).click();
+  await expect(page).toHaveURL(`/browse?q=Film+${id}`);
+  await films(page).getByRole('heading').getByRole('link').click();
+
+  // Signing in carries on to the review form.
+  await page.getByRole('button', { name: 'Be the first to review' }).click();
+  await signIn(page);
+  const star = page.getByRole('radio', { name: '1 star', exact: true });
+  await expect(star).toBeFocused();
+  await expect(star).toBeInViewport();
+  await page.getByRole('radio', { name: '5 stars' }).check();
+  await page.getByLabel('Written Review').fill(words);
+  await page.getByRole('button', { name: 'Publish Review' }).click();
+  await expect(page.getByRole('button', { name: 'Edit your review' })).toBeVisible();
+
+  await page.getByRole('navigation', { name: 'Primary navigation' }).getByRole('link', { name: 'Home' }).click();
+  const review = page.getByRole('article').filter({ hasText: words });
+  await expect(review.getByText('Test Person')).toBeVisible();
+  await review.getByRole('link', { name: `Test Film ${id}` }).click();
+  await page.getByRole('button', { name: 'Back to Home' }).click();
+  await expect(review).toBeVisible();
 });
 
 test('signing in waits until the email address is confirmed', async ({ page, account, outside }) => {
@@ -259,7 +290,7 @@ test('an account can be deleted, along with its reviews', async ({ page, outside
 test('analytics loads only after the visitor accepts', async ({ page, outside }) => {
   const google = () => outside.filter((url) => /googletagmanager|google-analytics|firebaseinstallations/.test(url));
   const banner = page.getByRole('region', { name: 'Visitor statistics' });
-  await page.goto('/');
+  await page.goto('/browse');
   await expect(films(page)).toHaveCount(60);
   await expect(banner).toBeVisible();
   // The chat button stays clear of the banner.
@@ -281,7 +312,7 @@ test('analytics loads only after the visitor accepts', async ({ page, outside })
 });
 
 test('every page credits TMDB and fits the screen', async ({ page }) => {
-  for (const path of ['/', '/films/7', '/watchlist', '/privacy']) {
+  for (const path of ['/', '/browse', '/films/7', '/watchlist', '/privacy']) {
     await open(page, path);
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
     await expect(page.getByText('This product uses the TMDB API but is not endorsed or certified by TMDB.')).toBeVisible();
