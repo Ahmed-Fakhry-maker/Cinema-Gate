@@ -67,7 +67,7 @@ Requires Node.js 24 LTS.
 
 ## Home page
 
-`/` shows the latest reviews (the newest one for each of up to six films), the most reviewed films, and the top rated films on TMDB. `GET /api/home` is the same for everyone and cached for ten minutes per server instance; a review saved or removed on that instance refreshes it at once. If reviews or TMDB are unavailable, the page shows the other part.
+`/` shows the latest written reviews (the newest one for each of up to six films), the most rated films, and the top rated films on TMDB. A review marked as a spoiler shows its headline there, but its text only on the film page. `GET /api/home` is the same for everyone and cached for ten minutes per server instance; a review saved or removed on that instance refreshes it at once. If reviews or TMDB are unavailable, the page shows the other part.
 
 ## Catalogue
 
@@ -75,17 +75,32 @@ The list of films is at `/browse`. Old addresses such as `/?genre=Drama` lead th
 
 Browse films with at least **500 TMDB votes**. Every genre and sort option uses this same catalogue, keeping all matching pages accessible and page counts specific to the selected genre. Pages contain up to 60 films. Search uses TMDB's title search, so accents, hyphens, alternative titles, and a trailing year (“godfather 1972”) all work. Results are limited to the same 500-vote catalogue and come from TMDB's first 200 matches, best match first, so very common words do not list every film containing them. The selected genre is applied before pagination, and results are cached for five minutes.
 
+## Ratings and reviews
+
+Members rate films from 1 to 10 stars. A rating can stand on its own, or come with a review: an optional headline (up to 100 characters) and 3 to 2,000 characters of text. A headline needs text to go with it. A review can be marked as a spoiler, which hides its text behind **Show spoiler** for everyone but its author.
+
+A film's average and its 1–10 breakdown count every rating; the list of member reviews shows only ratings with text. Members can mark other people's reviews **Helpful** once each (not their own); removing a review's text removes its votes and reports.
+
+Film pages include the newest 20 reviews. `GET /api/films/:id/reviews?sort=newest|helpful|highest|lowest&cursor=...` returns a page in any of those orders (no cursor for the first page; `400 INVALID_CURSOR` for an unknown order or a cursor from another order). `POST` and `DELETE /api/reviews/:id/helpful` add and take back a vote.
+
+### The move from 5 stars to 10
+
+Ratings ran from 1 to 5 before December 2026. Each one was doubled once, so a 4 became an 8 and averages kept their place on the scale:
+
+- **Firestore:** the first request after the release converts every film in one transaction each and then writes `meta/ratingScale` (`scale: 10`), so it never runs twice. The old totals and each member's old rating are kept in `ratingBackups/{tmdbId}`.
+- **SQLite:** opening an older database copies `reviews` to `reviews_five_scale_backup`, then rebuilds the table with every rating doubled, in one transaction.
+
+To undo it, halve the ratings (every rating is even until members rate again) or copy the old values back from those backups, and restore the previous release.
+
 ## When storage is unavailable
 
 Films load without Firestore. Member ratings are cached for five minutes per server instance, so a new rating can take that long to reach the catalogue elsewhere. If Firestore fails or takes over four seconds, ratings show their last known value (or none), film pages say that reviews are temporarily unavailable, and the next attempt waits 15 seconds. Watchlists and saving need storage, so they return `503 STORAGE_UNAVAILABLE`. When Firestore credentials are configured, watchlists are never redirected to SQLite.
-
-Film pages include the newest 20 reviews; `GET /api/films/:id/reviews?cursor=...` returns older ones.
 
 ### Shared copies and personal data
 
 Responses that are the same for everyone (`/api/home`, `/api/films`, `/api/films/:id`, its review pages and `/api/chat`) carry `Cache-Control: public, s-maxage=…`, so Vercel's network serves repeat visits without reaching the function, Firestore or TMDB: five minutes for the home page, film lists and chat, one minute for film pages and reviews. A film page missing its reviews is never kept. The browser sends these requests without the sign-in token, and they contain nothing about the visitor. A new review shows at once to the person who wrote it, and to others within a minute.
 
-Everything personal is `private, no-store` and fetched separately: `GET /api/films/:id/mine` returns your own review, and `GET /api/watchlist/keys` returns the films you saved, read once per visit. A watchlist holds at most 500 films (`409 WATCHLIST_FULL`). When it loads, missing film details are fetched from TMDB ten at a time with one retry; a film that still fails is listed as "Film details unavailable" so it can be removed.
+Everything personal is `private, no-store` and fetched separately: `GET /api/films/:id/mine` returns your own rating and the reviews you marked helpful, and `GET /api/watchlist/keys` returns the films you saved, read once per visit. A watchlist holds at most 500 films (`409 WATCHLIST_FULL`). When it loads, missing film details are fetched from TMDB ten at a time with one retry; a film that still fails is listed as "Film details unavailable" so it can be removed.
 
 ## Marquee chatbot
 

@@ -92,6 +92,10 @@ migrations add schema fields, so verify an older release against a backup before
 rolling back across a schema change. Restore the database separately only when
 necessary, with the service stopped.
 
+Ratings moved from 1–5 to 1–10 in December 2026. A release from before that cannot
+read the new table: restore `reviews` from `reviews_five_scale_backup` (see the
+README's "The move from 5 stars to 10") before rolling back past it.
+
 ## Local production check
 
 With `.env` configured and Node.js 24 installed:

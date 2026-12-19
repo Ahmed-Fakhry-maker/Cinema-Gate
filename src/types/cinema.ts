@@ -35,8 +35,16 @@ export interface FilmSummary {
 export interface ReviewItem {
   id: number | string;
   filmId: number;
+  /** 1 to 10. */
   rating: number;
+  /** Empty when there is none. */
+  headline: string;
+  /** Empty for a rating without a review. */
   comment: string;
+  /** The author says the review gives away the plot, so it starts hidden. */
+  spoiler: boolean;
+  /** How many members found it helpful. */
+  helpful: number;
   createdAt: string;
   updatedAt: string;
   author: {
@@ -59,6 +67,8 @@ export interface FilmDetail extends FilmSummary {
   reviews: ReviewItem[];
   reviewsCursor: string | null;
   ratingCounts: RatingCounts;
+  /** Ratings that come with a written review; `reviewCount` counts every rating. */
+  writtenReviewCount: number;
   /** Review storage did not respond, so the review fields above are empty rather than known. */
   reviewsUnavailable: boolean;
 }
@@ -80,8 +90,11 @@ export interface ReportedReview {
   lastReportedAt: string;
 }
 
-/** Number of reviews for each star rating. */
-export type RatingCounts = Record<1 | 2 | 3 | 4 | 5, number>;
+/** Number of members who gave each rating, 1 to 10. */
+export type RatingCounts = Record<1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10, number>;
+
+/** Orders for a film's reviews. */
+export type ReviewSort = 'newest' | 'helpful' | 'highest' | 'lowest';
 
 export interface FilmRecommendation {
   tmdbId: number;
@@ -109,8 +122,10 @@ export interface FilmChatResponse {
 export type HomeFilm = Pick<FilmSummary, 'tmdbId' | 'slug' | 'title' | 'releaseYear' | 'posterUrl'>;
 
 export interface HomeResponse {
-  /** One review per film, newest first. Long ones are shortened. */
-  latestReviews: Array<Pick<ReviewItem, 'id' | 'rating' | 'comment' | 'updatedAt'> & { authorName: string; film: HomeFilm }>;
+  /** One review per film, newest first. Long ones are shortened, and the text of spoilers is left out. */
+  latestReviews: Array<Pick<ReviewItem, 'id' | 'rating' | 'headline' | 'comment' | 'spoiler' | 'updatedAt'> & {
+    authorName: string; film: HomeFilm;
+  }>;
   mostReviewed: Array<HomeFilm & Pick<FilmSummary, 'averageRating' | 'reviewCount'>>;
   topRated: Array<HomeFilm & Pick<FilmSummary, 'tmdbRating' | 'tmdbVoteCount'>>;
   /** Review storage did not respond, so the lists of reviews are empty rather than known. */

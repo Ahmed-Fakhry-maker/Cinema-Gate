@@ -128,18 +128,69 @@ test('a review can be written and deleted', async ({ page }) => {
   await open(page, `/films/${test.info().project.name === 'phone' ? 10 : 11}`);
   await page.getByRole('main').getByRole('button', { name: 'Sign In' }).click();
   await signIn(page);
-  await page.getByRole('radio', { name: '4 stars' }).check();
+  await page.getByRole('radio', { name: '8 stars' }).check();
   await page.getByLabel('Written Review').fill('Worth watching.');
   await page.getByRole('button', { name: 'Publish Review' }).click();
   await expect(page.getByRole('article').getByText('Worth watching.')).toBeVisible();
   // Your own review comes back after a reload, though the rest of the page is the same for everyone.
   await page.reload();
-  await expect(page.getByRole('button', { name: 'Edit your review' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Edit your rating' })).toBeVisible();
   await expect(page.getByLabel('Written Review')).toHaveValue('Worth watching.');
   await page.getByRole('button', { name: 'Delete', exact: true }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Delete Review' }).click();
   await expect(page.getByText('Your review has been removed.')).toBeVisible();
   await expect(page.getByRole('article')).toHaveCount(0);
+});
+
+test('a rating can stand alone, spoilers start hidden, and members vote and sort', async ({ page, account }) => {
+  const phone = test.info().project.name === 'phone';
+  await open(page, `/films/${phone ? 60 : 61}`);
+  await page.getByRole('main').getByRole('button', { name: 'Sign In' }).click();
+  await signIn(page);
+
+  // A rating on its own counts, though there is nothing to read yet.
+  await page.getByRole('radio', { name: '3 stars' }).check();
+  await page.getByRole('button', { name: 'Save Rating' }).click();
+  await expect(page.getByText('Your rating has been saved.')).toBeVisible();
+  await expect(page.getByText('1 rating', { exact: true })).toBeVisible();
+  await expect(page.getByText(/^No written reviews yet/)).toBeVisible();
+
+  await page.getByLabel('Headline').fill('A twist too far');
+  await page.getByLabel('Written Review').fill('The narrator imagined it all.');
+  await page.getByLabel('My review gives away the plot').check();
+  await page.getByRole('button', { name: 'Save Changes' }).click();
+  const twist = page.getByRole('article').filter({ hasText: 'A twist too far' });
+  await expect(twist.getByText('The narrator imagined it all.')).toBeVisible(); // your own stays open
+
+  await page.getByRole('button', { name: /^Account: / }).click();
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await expect(twist.getByText('Contains spoilers')).toBeVisible();
+  await expect(twist.getByText('The narrator imagined it all.')).toHaveCount(0);
+
+  account.uid = `voter-${phone ? 'phone' : 'desktop'}`;
+  await page.getByRole('main').getByRole('button', { name: 'Sign In' }).click();
+  await signIn(page);
+  await twist.getByRole('button', { name: 'Show spoiler' }).click();
+  await expect(twist.getByText('The narrator imagined it all.')).toBeVisible();
+  const helpful = twist.getByRole('button', { name: /^Helpful/ });
+  await helpful.click();
+  await expect(helpful).toHaveAttribute('aria-pressed', 'true');
+  await expect(helpful).toHaveText('Helpful (1)');
+  await page.reload();
+  await expect(helpful).toHaveAttribute('aria-pressed', 'true');
+
+  await page.getByRole('radio', { name: '9 stars' }).check();
+  await page.getByLabel('Written Review').fill('Loved every minute of it.');
+  await page.getByRole('button', { name: 'Publish Review' }).click();
+  await expect(page.getByRole('article')).toHaveCount(2);
+  const first = page.getByRole('article').first();
+  await expect(first).toContainText('Loved every minute of it.');
+  await page.getByLabel('Sort by').selectOption('lowest');
+  await expect(first).toContainText('A twist too far');
+  await page.getByLabel('Sort by').selectOption('highest');
+  await expect(first).toContainText('Loved every minute of it.');
+  await page.getByLabel('Sort by').selectOption('helpful');
+  await expect(first).toContainText('A twist too far');
 });
 
 test('the home page leads from reviews to films, and new reviews appear on it', async ({ page }) => {
@@ -154,15 +205,15 @@ test('the home page leads from reviews to films, and new reviews appear on it', 
   await films(page).getByRole('heading').getByRole('link').click();
 
   // Signing in carries on to the review form.
-  await page.getByRole('button', { name: 'Be the first to review' }).click();
+  await page.getByRole('button', { name: 'Be the first to rate it' }).click();
   await signIn(page);
   const star = page.getByRole('radio', { name: '1 star', exact: true });
   await expect(star).toBeFocused();
   await expect(star).toBeInViewport();
-  await page.getByRole('radio', { name: '5 stars' }).check();
+  await page.getByRole('radio', { name: '10 stars' }).check();
   await page.getByLabel('Written Review').fill(words);
   await page.getByRole('button', { name: 'Publish Review' }).click();
-  await expect(page.getByRole('button', { name: 'Edit your review' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Edit your rating' })).toBeVisible();
 
   await page.getByRole('navigation', { name: 'Primary navigation' }).getByRole('link', { name: 'Home' }).click();
   const review = page.getByRole('article').filter({ hasText: words });
@@ -199,7 +250,7 @@ test('signing in waits until the email address is confirmed', async ({ page, acc
   await dialog.getByRole('button', { name: 'I’ve Confirmed' }).click();
   await expect(page.getByRole('button', { name: 'Account: Test Person' })).toBeVisible();
   await expect(dialog).toHaveCount(0);
-  await page.getByRole('radio', { name: '4 stars' }).check();
+  await page.getByRole('radio', { name: '8 stars' }).check();
   await page.getByLabel('Written Review').fill('Confirmed and happy.');
   await page.getByRole('button', { name: 'Publish Review' }).click();
   await expect(page.getByRole('article').getByText('Confirmed and happy.')).toBeVisible();
@@ -276,7 +327,7 @@ test('an account can be deleted, along with its reviews', async ({ page, outside
   await open(page, `/films/${test.info().project.name === 'phone' ? 20 : 21}`);
   await page.getByRole('main').getByRole('button', { name: 'Sign In' }).click();
   await signIn(page);
-  await page.getByRole('radio', { name: '5 stars' }).check();
+  await page.getByRole('radio', { name: '10 stars' }).check();
   await page.getByLabel('Written Review').fill('Soon to be gone.');
   await page.getByRole('button', { name: 'Publish Review' }).click();
   await expect(page.getByRole('article').getByText('Soon to be gone.')).toBeVisible();
