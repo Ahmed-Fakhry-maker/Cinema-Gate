@@ -132,7 +132,7 @@ it('shares reviews, saves, and recommendations across fresh server instances', {
       });
     const reviewUrl = '/api/films/550/review';
     assert.equal((await request(0, '/api/watchlist/27205', ELENA, 'POST')).status, 201);
-    assert.equal((await request(0, reviewUrl, ELENA, 'PUT', { rating: 5, comment: 'A favorite.' })).status, 200);
+    assert.equal((await request(0, reviewUrl, ELENA, 'PUT', { rating: 9, comment: 'A favorite.' })).status, 200);
     const { recommendations } = await (await request(1, '/api/recommendations')).json();
     assert.deepEqual(recommendations.map((movie: { tmdbId: number }) => movie.tmdbId), [101, 102, 103]);
     assert.deepEqual((await (await request(1, '/api/recommendations', MARCUS)).json()).recommendations, []);
@@ -140,7 +140,7 @@ it('shares reviews, saves, and recommendations across fresh server instances', {
     const { film } = await (await request(1, '/api/films/550')).json();
     assert.equal(film.userReview, undefined, 'film pages are the same for everyone');
     const mine = (await (await request(1, '/api/films/550/mine')).json()).review;
-    assert.equal(mine.rating, 5);
+    assert.equal(mine.rating, 9);
     assert.equal(mine.isOwner, true);
     assert.equal((await (await request(1, '/api/films/550/mine', MARCUS)).json()).review, null);
     assert.deepEqual((await (await request(2, '/api/watchlist/keys')).json()).keys, ['27205']);
