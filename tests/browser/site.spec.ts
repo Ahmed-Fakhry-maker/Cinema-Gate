@@ -148,18 +148,31 @@ test('saving while signed out finishes after signing in, and removing can be und
   await expect(page.getByRole('button', { name: 'Add Test Film 3 to watchlist' })).toBeVisible();
 });
 
-test('a review can be written and deleted', async ({ page }) => {
+test('a review fits its text while writing and editing, and can be deleted', async ({ page }) => {
   await open(page, `/films/${test.info().project.name === 'phone' ? 10 : 11}`);
   await page.getByRole('main').getByRole('button', { name: 'Sign In' }).click();
   await signIn(page);
   await page.getByRole('radio', { name: '8 stars' }).check();
-  await page.getByLabel('Written Review').fill('Worth watching.');
+  const comment = page.getByLabel('Written Review');
+  await expect(comment).toHaveCSS('resize', 'none');
+  await comment.fill('Worth watching.');
+  const height = () => comment.evaluate((field) => field.clientHeight);
+  const shortHeight = await height();
+  const review = 'A slow opening gives way to a wonderful final act. '.repeat(12).trim();
+  await comment.fill(review);
+  await expect.poll(height).toBeGreaterThan(shortHeight);
   await page.getByRole('button', { name: 'Publish Review' }).click();
-  await expect(page.getByRole('article').getByText('Worth watching.')).toBeVisible();
+  await expect(page.getByRole('article').getByText(review)).toBeVisible();
   // Your own review comes back after a reload, though the rest of the page is the same for everyone.
   await page.reload();
   await expect(page.getByRole('button', { name: 'Edit your rating' })).toBeVisible();
-  await expect(page.getByLabel('Written Review')).toHaveValue('Worth watching.');
+  await expect(comment).toHaveValue(review);
+  await expect.poll(height).toBeGreaterThan(shortHeight);
+  expect(await comment.evaluate((field) => field.scrollHeight - field.clientHeight)).toBeLessThanOrEqual(1);
+  await comment.fill('Worth watching.');
+  await expect.poll(height).toBe(shortHeight);
+  await comment.fill('One\nTwo\nThree\nFour\nFive\nSix');
+  await expect.poll(height).toBeGreaterThan(shortHeight);
   await page.getByRole('button', { name: 'Delete', exact: true }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Delete Review' }).click();
   await expect(page.getByText('Your review has been removed.')).toBeVisible();
