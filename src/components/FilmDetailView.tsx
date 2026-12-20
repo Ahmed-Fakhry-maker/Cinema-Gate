@@ -505,6 +505,12 @@ export default function FilmDetailView({ slug, backLabel, onBack, onFilmChanged 
                 </dd>
               </div>
             </dl>
+
+            {film.trailerKey && (
+              <div className="mt-3 sm:max-w-60">
+                <FilmTrailer key={film.trailerKey} videoKey={film.trailerKey} title={film.title} />
+              </div>
+            )}
           </div>
         </section>
 
@@ -832,29 +838,22 @@ export default function FilmDetailView({ slug, backLabel, onBack, onFilmChanged 
           )}
         </section>
 
-        {(film.cast?.length > 0 || film.trailerKey) && (
+        {film.cast?.length > 0 && (
           <section aria-labelledby="about-title" className="mt-14 pt-12 border-t border-white/10">
             <h2 id="about-title" className="font-display text-2xl font-semibold text-white">More about this film</h2>
-            {film.cast?.length > 0 && (
-              <div className="mt-6">
-                <h3 className="text-xs uppercase tracking-widest text-[#A1A1AA] font-medium">Featured Cast</h3>
-                <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-3">
-                  {film.cast.map((member) => (
-                    <div key={member.id} className="py-2 border-b border-white/10">
-                      <p className="text-sm font-medium text-white truncate">{member.name}</p>
-                      {member.character && (
-                        <p className="text-xs text-[#A1A1AA] truncate mt-0.5">{member.character}</p>
-                      )}
-                    </div>
-                  ))}
-                </div>
+            <div className="mt-6">
+              <h3 className="text-xs uppercase tracking-widest text-[#A1A1AA] font-medium">Featured Cast</h3>
+              <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-3">
+                {film.cast.map((member) => (
+                  <div key={member.id} className="py-2 border-b border-white/10">
+                    <p className="text-sm font-medium text-white truncate">{member.name}</p>
+                    {member.character && (
+                      <p className="text-xs text-[#A1A1AA] truncate mt-0.5">{member.character}</p>
+                    )}
+                  </div>
+                ))}
               </div>
-            )}
-            {film.trailerKey && (
-              <div className="mt-6 sm:max-w-60">
-                <FilmTrailer key={film.trailerKey} videoKey={film.trailerKey} title={film.title} />
-              </div>
-            )}
+            </div>
           </section>
         )}
       </div>

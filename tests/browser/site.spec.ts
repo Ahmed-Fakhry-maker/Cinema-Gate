@@ -101,6 +101,30 @@ test('film pages open directly, and unknown addresses say so', async ({ page }) 
   await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible();
 });
 
+test('Watch trailer opens above ratings and reviews only when a trailer is available', async ({ page }) => {
+  const embed = 'https://www.youtube-nocookie.com/embed/testTrailer';
+  await page.route(embed, (route) => route.fulfill({ contentType: 'text/html', body: '' }));
+  await open(page, '/films/7');
+  const trailer = page.getByRole('button', { name: 'Watch trailer' });
+  const reviews = page.getByRole('region', { name: 'Ratings and reviews' });
+  await expect(trailer).toBeVisible();
+  await expect(reviews).toBeVisible();
+  const button = (await trailer.boundingBox())!;
+  expect(button.y + button.height).toBeLessThanOrEqual((await reviews.boundingBox())!.y);
+  await expect(page.getByRole('heading', { name: 'More about this film' })).toHaveCount(0);
+
+  await trailer.click();
+  const dialog = page.getByRole('dialog', { name: 'Spider Garden trailer' });
+  await expect(dialog.locator('iframe')).toHaveAttribute('src', embed);
+  await dialog.getByRole('button', { name: 'Close trailer' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(trailer).toBeFocused();
+
+  await page.goto('/films/8');
+  await expect(reviews).toBeVisible();
+  await expect(trailer).toHaveCount(0);
+});
+
 test('saving while signed out finishes after signing in, and removing can be undone', async ({ page }) => {
   await open(page, '/browse');
   await page.getByRole('button', { name: 'Add Test Film 3 to watchlist' }).click();
