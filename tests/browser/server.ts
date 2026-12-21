@@ -70,7 +70,8 @@ app.get(/^\/(?!api(\/|$))/, (_req, res) => res.sendFile(path.join(root, 'dist/in
 app.use(createApp(createDatabase(':memory:'), {
   tmdbClient,
   moderatorEmails: ['moderator@example.com'],
-  // Every test comes from this computer, so the whole run would share one visitor's limit.
+  // Every test comes from this computer, so the whole run would share one visitor's limits.
+  requestsPerMinute: 10_000,
   writesPerMinute: 1000,
   // The browser tests make their own unsigned tokens.
   verifyIdToken: async (token) => {

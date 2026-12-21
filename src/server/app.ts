@@ -171,6 +171,8 @@ export function createApp(
     moderatorEmails?: string[];
     /** How long optional storage reads may take, and how long they pause after failing. */
     optionalReads?: { timeoutMs?: number; pauseMs?: number };
+    /** Requests of any kind one visitor may make a minute. Defaults to 300. */
+    requestsPerMinute?: number;
     /** Changes one visitor may make a minute. Defaults to 30. */
     writesPerMinute?: number;
   },
@@ -224,7 +226,7 @@ export function createApp(
     }
   });
   // Count requests before parsing bodies, verifying tokens, or calling TMDB and Firestore.
-  app.use('/api', limitPerMinute(300));
+  app.use('/api', limitPerMinute(options?.requestsPerMinute ?? 300));
   const limitWrites = limitPerMinute(options?.writesPerMinute ?? 30);
   app.use('/api', (req, res, next) => {
     if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') next();
