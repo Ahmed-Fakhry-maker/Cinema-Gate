@@ -10,20 +10,21 @@ import {
 } from './auth.ts';
 import { upsertFilmFromTmdb } from './db.ts';
 import { createFilmChat } from './film-chat.ts';
-import { createHome } from './home.ts';
+import { createFilmFinder, createHome } from './home.ts';
 import { createLocalReviews } from './local-reviews.ts';
 import { limitPerMinute } from './rate-limit.ts';
 import { createSqliteReportStore, parseReviewId, type ReportStore } from './reports.ts';
 import { createOptionalReader, withTimeout } from './resilience.ts';
 import {
-  emptyCounts, HEADLINE_MAX_LENGTH, isRating, parseCursor, parseSort,
+  authorKey, emptyCounts, HEADLINE_MAX_LENGTH, isRating, parseCursor, parseMemberId, parseSort,
   type RatingSummary, type ReviewStore, type VoteResult,
 } from './reviews.ts';
 import { createAutoWatchlistStore, type WatchlistStore } from './watchlist.ts';
 import { createTmdbClient, TmdbApiError, type TmdbClient, type TmdbMovieRecord } from './tmdb.ts';
 import {
   REPORT_REASONS,
-  type FilmDetail, type FilmRecommendation, type FilmSummary, type ReportReason, type ReviewItem, type WatchlistEntry,
+  type FilmDetail, type FilmRecommendation, type FilmSummary, type MemberPage, type ReportReason, type ReviewItem,
+  type User, type WatchlistEntry,
 } from '../types/cinema.ts';
 
 const SUMMARY_TTL_MS = 5 * 60 * 1000;
@@ -186,6 +187,7 @@ export function createApp(
   const readOptional = createOptionalReader(options?.optionalReads);
   const home = createHome(db, tmdb, reviewStore, readOptional, options?.optionalReads?.pauseMs);
   const localReviews = createLocalReviews(db);
+  const findFilm = createFilmFinder(db, tmdb);
   const app = express();
   // Nothing from the API is kept by browsers or shared caches unless a route says it is the same for everyone.
   app.use('/api', (_req, res, next) => {
@@ -325,9 +327,76 @@ export function createApp(
   });
 
   // Auth: Current user (sign-up/login/logout now happen in the browser via Firebase)
-  app.get('/api/auth/me', (req, res) => {
+  app.get('/api/auth/me', async (req, res) => {
     const authReq = req as AuthenticatedRequest;
-    res.json({ user: authReq.user ? { ...authReq.user, moderator: isModerator(authReq) } : null });
+    if (!authReq.user) {
+      res.json({ user: null });
+      return;
+    }
+    const user: User = {
+      ...authReq.user,
+      moderator: isModerator(authReq),
+      // Only to show a notice. If this can't be read, signing in still works, and saving checks again.
+      blocked: await readOptional('Blocked members', () => isBlocked(authReq), false),
+      memberId: ownMemberId(authReq),
+    };
+    res.json({ user });
+  });
+
+  /** The id this person's reviews and profile are shown with. */
+  function ownMemberId(req: AuthenticatedRequest): number | string {
+    return reviewStore ? authorKey(req.firebaseUid!) : req.user!.id;
+  }
+
+  async function isBlocked(req: AuthenticatedRequest): Promise<boolean> {
+    return reviewStore ? reviewStore.isBlocked(req.firebaseUid!) : localReviews.isBlocked(req.user!.id);
+  }
+
+  /** For everything other people can see. Blocked members can still read, keep a watchlist, and delete what they wrote. */
+  const refuseBlocked: express.RequestHandler = async (req, res, next) => {
+    try {
+      if (!(await withTimeout(isBlocked(req as AuthenticatedRequest), STORAGE_TIMEOUT_MS))) {
+        next();
+        return;
+      }
+      res.status(403).json({
+        error: 'A moderator has stopped this account from rating, reviewing, voting and reporting.', code: 'ACCOUNT_BLOCKED',
+      });
+    } catch (err) {
+      handleApiError(res, err, 'Unable to check your account.');
+    }
+  };
+
+  // Members: a public profile and their reviews with text, the same for everyone
+  app.get('/api/members/:id', async (req, res) => {
+    const cursor = req.query.cursor === undefined ? undefined : parseCursor(req.query.cursor);
+    if (cursor === null) {
+      res.status(400).json({ error: 'Invalid review page.', code: 'INVALID_CURSOR' });
+      return;
+    }
+    try {
+      let page: MemberPage | null = null;
+      let complete = true;
+      if (reviewStore) {
+        const id = parseMemberId(req.params.id);
+        const found = id && await withTimeout(reviewStore.getMember(id, cursor), STORAGE_TIMEOUT_MS);
+        if (found) {
+          const films = await Promise.all(found.reviews.map(({ review, title }) => findFilm(review.filmId, title)));
+          complete = films.every(({ failed }) => !failed);
+          page = { ...found, reviews: found.reviews.map(({ review }, index) => ({ ...review, film: films[index].film })) };
+        }
+      } else if (/^[1-9]\d{0,9}$/.test(req.params.id)) {
+        page = localReviews.getMember(Number(req.params.id), cursor);
+      }
+      if (!page) {
+        res.status(404).json({ error: 'We couldn’t find this member.', code: 'MEMBER_NOT_FOUND' });
+        return;
+      }
+      if (complete) shareResponse(res, 60);
+      res.json(page);
+    } catch (err) {
+      handleApiError(res, err, 'Unable to load this member.');
+    }
   });
 
   // Account: Delete everything stored about the signed-in user. The browser then deletes the Firebase sign-in.
@@ -633,7 +702,7 @@ export function createApp(
   });
 
   // Reviews: Create or update user rating & review for a film
-  app.put('/api/films/:slug/review', requireAuth, async (req, res) => {
+  app.put('/api/films/:slug/review', requireAuth, refuseBlocked, async (req, res) => {
     const authReq = req as unknown as AuthenticatedRequest;
     const userId = authReq.user!.id;
     const slug = req.params.slug;
@@ -753,11 +822,11 @@ export function createApp(
       handleApiError(res, err, 'Unable to save your vote.');
     }
   };
-  app.post('/api/reviews/:id/helpful', requireAuth, voteHelpful(true));
+  app.post('/api/reviews/:id/helpful', requireAuth, refuseBlocked, voteHelpful(true));
   app.delete('/api/reviews/:id/helpful', requireAuth, voteHelpful(false));
 
   // Reports: Tell the moderators about someone else's review
-  app.post('/api/reviews/:id/report', requireAuth, async (req, res) => {
+  app.post('/api/reviews/:id/report', requireAuth, refuseBlocked, async (req, res) => {
     const reason: unknown = req.body?.reason;
     if (typeof reason !== 'string' || !Object.hasOwn(REPORT_REASONS, reason)) {
       res.status(400).json({ error: 'Choose a reason for your report.', code: 'INVALID_REASON' });
@@ -819,6 +888,42 @@ export function createApp(
       handleApiError(res, err, 'Unable to remove this review.');
     }
   });
+
+  app.get('/api/moderation/blocked', async (_req, res) => {
+    try {
+      const blocked = reviewStore
+        ? await withTimeout(reviewStore.listBlocked(), STORAGE_TIMEOUT_MS)
+        : localReviews.listBlocked();
+      res.json({ blocked });
+    } catch (err) {
+      handleApiError(res, err, 'Unable to load blocked members.');
+    }
+  });
+
+  const setBlocked = (blocked: boolean) => async (req: express.Request, res: express.Response) => {
+    const removeContent = blocked && req.body?.removeContent === true;
+    if (req.params.id === String(ownMemberId(req as unknown as AuthenticatedRequest))) {
+      res.status(400).json({ error: 'You can’t block yourself.', code: 'OWN_ACCOUNT' });
+      return;
+    }
+    try {
+      const id = reviewStore ? parseMemberId(req.params.id) : req.params.id;
+      const result = !id ? null
+        : reviewStore ? await withTimeout(reviewStore.setBlocked(id, blocked, removeContent), ACCOUNT_DELETION_TIMEOUT_MS)
+        : localReviews.setBlocked(Number(id), blocked, removeContent);
+      if (!result) {
+        res.status(404).json({ error: 'We couldn’t find this member.', code: 'MEMBER_NOT_FOUND' });
+        return;
+      }
+      for (const tmdbId of result.films) forgetRatings(tmdbId);
+      if (removeContent) forgetRatings();
+      res.json({ ok: true });
+    } catch (err) {
+      handleApiError(res, err, blocked ? 'Unable to block this member.' : 'Unable to unblock this member.');
+    }
+  };
+  app.post('/api/moderation/members/:id/block', setBlocked(true));
+  app.delete('/api/moderation/members/:id/block', setBlocked(false));
 
   // Watchlist: which films the signed-in user saved, read once per visit rather than with every page
   app.get('/api/watchlist/keys', requireAuth, async (req, res) => {

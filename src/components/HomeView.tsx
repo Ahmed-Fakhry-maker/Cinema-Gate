@@ -2,7 +2,7 @@ import { Search, Star } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { api } from '../lib/api.ts';
 import { formatDate } from '../lib/dates.ts';
-import { cataloguePath, filmPath } from '../lib/routes.ts';
+import { cataloguePath, filmPath, memberPath } from '../lib/routes.ts';
 import type { HomeFilm, HomeResponse } from '../types/cinema.ts';
 import { AppLink } from './AppLink.tsx';
 import { FilmPoster } from './FilmPoster.tsx';
@@ -131,7 +131,16 @@ export function HomeView({ onNavigate, onOpenFilm }: HomeViewProps) {
                         </h3>
                         <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#A1A1AA]">
                           <StarRatingDisplay rating={review.rating} />
-                          <span className="break-words min-w-0">by <span className="font-medium text-[#E4E4E7]">{review.authorName}</span></span>
+                          <span className="break-words min-w-0">
+                            by{' '}
+                            <AppLink
+                              href={memberPath(review.authorId)}
+                              onNavigate={() => onNavigate(memberPath(review.authorId))}
+                              className="inline-block py-2 -my-2 font-medium text-[#E4E4E7] hover:text-white hover:underline underline-offset-4 rounded-sm"
+                            >
+                              {review.authorName}
+                            </AppLink>
+                          </span>
                           <span className="tabular-nums">{formatDate(review.updatedAt)}</span>
                         </div>
                         {review.headline && (

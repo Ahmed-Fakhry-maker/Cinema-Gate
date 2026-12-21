@@ -6,7 +6,9 @@ import { useWatchlist } from '../context/WatchlistContext.tsx';
 import { api } from '../lib/api.ts';
 import { formatDate } from '../lib/dates.ts';
 import { tmdbImage } from '../lib/images.ts';
+import { memberPath } from '../lib/routes.ts';
 import type { FilmDetail, ReviewItem, ReviewSort } from '../types/cinema.ts';
+import { AppLink } from './AppLink.tsx';
 import { ConfirmDialog } from './ConfirmDialog.tsx';
 import { FilmPoster } from './FilmPoster.tsx';
 import { FilmTrailer } from './FilmTrailer.tsx';
@@ -26,10 +28,11 @@ interface FilmDetailViewProps {
   slug: string;
   backLabel: string;
   onBack: () => void;
+  onNavigate: (path: string) => void;
   onFilmChanged: () => void;
 }
 
-export default function FilmDetailView({ slug, backLabel, onBack, onFilmChanged }: FilmDetailViewProps) {
+export default function FilmDetailView({ slug, backLabel, onBack, onNavigate, onFilmChanged }: FilmDetailViewProps) {
   const { user, openAuthModal } = useAuth();
   const showToast = useToast();
   const { isSaved, markSaved } = useWatchlist();
@@ -449,7 +452,7 @@ export default function FilmDetailView({ slug, backLabel, onBack, onFilmChanged 
             </dl>
 
             <div className="mt-6 flex flex-wrap items-center gap-3">
-              {!film.reviewsUnavailable && (
+              {!film.reviewsUnavailable && !user?.blocked && (
                 <button
                   type="button"
                   onClick={handleRate}
@@ -567,7 +570,9 @@ export default function FilmDetailView({ slug, backLabel, onBack, onFilmChanged 
                     {myReview ? 'Update Your Rating' : 'Rate and Review'}
                   </h2>
                   <p className="text-xs text-[#A1A1AA] mt-1">
-                    {user
+                    {user?.blocked
+                      ? 'This account can’t post.'
+                      : user
                       ? `Posting as ${user.name}`
                       : 'Sign in with a Cinema Gate account to rate and review this film.'}
                   </p>
@@ -586,7 +591,12 @@ export default function FilmDetailView({ slug, backLabel, onBack, onFilmChanged 
                 )}
               </div>
 
-              {user ? (
+              {user?.blocked ? (
+                <p role="status" className="mt-5 text-sm text-[#E4E4E7] leading-relaxed">
+                  A moderator has stopped this account from rating, reviewing, voting and reporting. You can still keep a
+                  watchlist and delete what you’ve written.
+                </p>
+              ) : user ? (
                 <form ref={ratingForm} onSubmit={handleSubmitReview} className="mt-5 space-y-5">
                   <div>
                     <span aria-hidden="true" className="block text-sm font-medium text-[#E4E4E7] mb-1.5">Your Rating</span>
@@ -727,7 +737,13 @@ export default function FilmDetailView({ slug, backLabel, onBack, onFilmChanged 
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
                           <StarRatingDisplay rating={review.rating} />
-                          <span className="font-semibold text-white">{review.author.name}</span>
+                          <AppLink
+                            href={memberPath(review.author.id)}
+                            onNavigate={() => onNavigate(memberPath(review.author.id))}
+                            className="inline-block py-2 -my-2 min-w-0 break-words font-semibold text-white hover:underline underline-offset-4 rounded-sm"
+                          >
+                            {review.author.name}
+                          </AppLink>
                           {own && <span className="text-xs font-medium text-[#E5A00D]">Your review</span>}
                         </div>
                         <span className="font-mono text-xs text-[#A1A1AA] tabular-nums">

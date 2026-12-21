@@ -34,7 +34,7 @@ export default function DeleteAccountDialog({ hasPassword, onClose }: { hasPassw
     <Modal labelledBy="delete-account-title" onClose={() => { if (!busy) onClose(); }}>
       <h2 id="delete-account-title" className="font-display text-2xl font-semibold text-white">Delete your account?</h2>
       <p className="mt-3 text-sm text-[#A1A1AA] leading-relaxed">
-        This permanently deletes your sign-in, your watchlist, and every review you’ve written. It can’t be undone.
+        This permanently deletes your sign-in, your watchlist, and every rating and review you’ve given. It can’t be undone.
       </p>
       <form onSubmit={handleSubmit} className="mt-5">
         {hasPassword ? (

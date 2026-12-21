@@ -1,6 +1,7 @@
 import { firebaseAuth } from './firebase.ts';
 import type {
-  FilmChatResponse, FilmDetail, FilmRecommendation, FilmSummary, HomeResponse, ReportedReview, ReportReason, ReviewItem, ReviewSort, User, WatchlistEntry,
+  BlockedMember, FilmChatResponse, FilmDetail, FilmRecommendation, FilmSummary, HomeResponse, MemberPage, ReportedReview, ReportReason,
+  ReviewItem, ReviewSort, User, WatchlistEntry,
 } from '../types/cinema.ts';
 
 export class ApiError extends Error {
@@ -117,12 +118,27 @@ export const api = {
       body: JSON.stringify({ reason }),
     }),
 
+  /** A member's public page: their profile and reviews with text, newest first. `fresh` skips the shared copy. */
+  getMember: (id: string, { cursor, fresh = false }: { cursor?: string; fresh?: boolean } = {}) => {
+    const query = new URLSearchParams({ ...(cursor ? { cursor } : {}), ...(fresh ? { fresh: String(Date.now()) } : {}) }).toString();
+    return request<MemberPage>(`/api/members/${encodeURIComponent(id)}${query ? `?${query}` : ''}`, undefined, true);
+  },
+
   // For moderators only
   getReports: () => request<{ reports: ReportedReview[] }>('/api/moderation/reports'),
   keepReportedReview: (id: ReviewItem['id']) =>
     request<{ ok: boolean }>(`/api/moderation/reviews/${encodeURIComponent(id)}/keep`, { method: 'POST' }),
   removeReportedReview: (id: ReviewItem['id']) =>
     request<{ ok: boolean }>(`/api/moderation/reviews/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  getBlockedMembers: () => request<{ blocked: BlockedMember[] }>('/api/moderation/blocked'),
+  blockMember: (id: BlockedMember['id'], removeContent: boolean) =>
+    request<{ ok: boolean }>(`/api/moderation/members/${encodeURIComponent(id)}/block`, {
+      method: 'POST',
+      body: JSON.stringify({ removeContent }),
+    }),
+  unblockMember: (id: BlockedMember['id']) =>
+    request<{ ok: boolean }>(`/api/moderation/members/${encodeURIComponent(id)}/block`, { method: 'DELETE' }),
 
   getWatchlistKeys: () => request<{ keys: string[]; limit: number }>('/api/watchlist/keys'),
   getWatchlist: () => request<{ watchlist: WatchlistEntry[] }>('/api/watchlist'),

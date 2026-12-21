@@ -83,6 +83,17 @@ A film's average and its 1–10 breakdown count every rating; the list of member
 
 Film pages include the newest 20 reviews. `GET /api/films/:id/reviews?sort=newest|helpful|highest|lowest&cursor=...` returns a page in any of those orders (no cursor for the first page; `400 INVALID_CURSOR` for an unknown order or a cursor from another order). `POST` and `DELETE /api/reviews/:id/helpful` add and take back a vote.
 
+### Members and blocking
+
+Every name leads to that member's public page at `/members/:id`: their name, how many films they've rated and since when, and their reviews with text, 20 at a time (`GET /api/members/:id?cursor=...`). In Firestore the id is a hash of the account id, so the address reveals neither the account nor its email. Spoilers start hidden there too.
+
+Moderators (see `MODERATOR_EMAILS`) can block a member from a reported review, and unblock them on the same page. A blocked member gets `403 ACCOUNT_BLOCKED` when rating, reviewing, voting or reporting, but can still read, keep a watchlist, and delete what they wrote. The moderator chooses whether blocking also deletes their ratings, reviews and votes. Deleting the account does not lift a block: a marker without a name or email is kept.
+
+- **Firestore:** `members/{hash}` holds the name, counts and any block; `members/{hash}/reviews/{tmdbId}` lists what they wrote about. Both change in the same transaction as each review. The first request after the release builds them from the stored ratings and then writes `meta/members`, so it never runs twice. Deleting `meta/members` rebuilds them on the next cold start.
+- **SQLite:** profiles are read from `reviews`; blocks are in `blocked_users`.
+
+New accounts need a password of at least 8 characters. The site checks this before creating the account; set the same minimum in Firebase Console (Authentication → Settings → Password policy) so Firebase enforces it as well.
+
 ### The move from 5 stars to 10
 
 Ratings ran from 1 to 5 before December 2026. Each one was doubled once, so a 4 became an 8 and averages kept their place on the scale:
@@ -98,7 +109,7 @@ Films load without Firestore. Member ratings are cached for five minutes per ser
 
 ### Shared copies and personal data
 
-Responses that are the same for everyone (`/api/home`, `/api/films`, `/api/films/:id`, its review pages and `/api/chat`) carry `Cache-Control: public, s-maxage=…`, so Vercel's network serves repeat visits without reaching the function, Firestore or TMDB: five minutes for the home page, film lists and chat, one minute for film pages and reviews. A film page missing its reviews is never kept. The browser sends these requests without the sign-in token, and they contain nothing about the visitor. A new review shows at once to the person who wrote it, and to others within a minute.
+Responses that are the same for everyone (`/api/home`, `/api/films`, `/api/films/:id`, its review pages, `/api/members/:id` and `/api/chat`) carry `Cache-Control: public, s-maxage=…`, so Vercel's network serves repeat visits without reaching the function, Firestore or TMDB: five minutes for the home page, film lists and chat, one minute for film pages, reviews and member pages. A film page missing its reviews is never kept. The browser sends these requests without the sign-in token, and they contain nothing about the visitor. A new review shows at once to the person who wrote it, and to others within a minute.
 
 Everything personal is `private, no-store` and fetched separately: `GET /api/films/:id/mine` returns your own rating and the reviews you marked helpful, and `GET /api/watchlist/keys` returns the films you saved, read once per visit. A watchlist holds at most 500 films (`409 WATCHLIST_FULL`). When it loads, missing film details are fetched from TMDB ten at a time with one retry; a film that still fails is listed as "Film details unavailable" so it can be removed.
 

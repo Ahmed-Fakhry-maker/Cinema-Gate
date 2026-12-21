@@ -323,6 +323,73 @@ test('a reported review reaches the moderator, who can remove it', async ({ page
   await expect(page.getByText(words)).toHaveCount(0);
 });
 
+test('names lead to member pages, and a blocked member can no longer post', async ({ page, account }) => {
+  const kind = test.info().project.name === 'phone' ? 'phone' : 'desktop';
+  const [first, second] = kind === 'phone' ? [70, 71] : [80, 81];
+  const signOut = async () => {
+    await page.getByRole('button', { name: /^Account: / }).click();
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await expect(page.getByRole('banner').getByRole('button', { name: 'Sign In' })).toBeVisible();
+  };
+  const signInFromFilm = async (uid: string, email?: string) => {
+    account.uid = uid;
+    account.email = email;
+    await page.getByRole('main').getByRole('button', { name: 'Sign In' }).click();
+    await signIn(page);
+  };
+
+  await open(page, `/films/${first}`);
+  await signInFromFilm(`blocked-${kind}`);
+  await page.getByRole('radio', { name: '2 stars' }).check();
+  await page.getByLabel('Written Review').fill('They all dream it.');
+  await page.getByLabel('My review gives away the plot').check();
+  await page.getByRole('button', { name: 'Publish Review' }).click();
+  await expect(page.getByText('They all dream it.')).toHaveCount(2); // in the form and in the list
+
+  // The name leads to the author's page, and Back returns from a film to it.
+  await page.getByRole('article').getByRole('link', { name: 'Test Person' }).click();
+  await expect(page).toHaveURL(/\/members\/\d+$/);
+  await expect(page).toHaveTitle('Test Person’s reviews – Cinema Gate');
+  await expect(page.getByRole('heading', { level: 1, name: 'Test Person' })).toBeVisible();
+  await expect(page.getByText(/^1 rating · 1 review · Rating films since/)).toBeVisible();
+  await expect(page.getByText('This is your public page.')).toBeVisible();
+  await page.getByRole('article').getByRole('link', { name: `Test Film ${first}` }).click();
+  await page.getByRole('button', { name: 'Back to Member' }).click();
+  await expect(page).toHaveURL(/\/members\/\d+$/);
+  const profile = page.url();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
+  // To everyone else, spoilers start hidden there too.
+  await signOut();
+  await expect(page.getByText('This is your public page.')).toHaveCount(0);
+  await expect(page.getByText('They all dream it.')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Show spoiler' }).click();
+  await expect(page.getByText('They all dream it.')).toBeVisible();
+
+  await page.goto(`/films/${first}`);
+  await signInFromFilm('moderator', 'moderator@example.com');
+  await page.getByRole('button', { name: 'Report Test Person’s review' }).click();
+  await page.getByRole('dialog').getByRole('radio', { name: 'Spam' }).check();
+  await page.getByRole('button', { name: 'Send Report' }).click();
+  await page.goto('/moderation');
+  const item = page.getByRole('listitem').filter({ hasText: 'They all dream it.' });
+  await item.getByRole('button', { name: 'Block Member' }).click();
+  await expect(page.getByRole('dialog').getByRole('checkbox')).toBeChecked();
+  await page.getByRole('dialog').getByRole('button', { name: 'Block Member' }).click();
+  await expect(page.getByText('Test Person is blocked.')).toBeVisible();
+  await expect(item).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Blocked members' })).toBeVisible();
+  await page.goto(profile);
+  await expect(page.getByText('Test Person hasn’t written any reviews yet.')).toBeVisible();
+  await signOut();
+
+  await page.goto(`/films/${second}`);
+  await signInFromFilm(`blocked-${kind}`);
+  await expect(page.getByText('A moderator has stopped this account')).toBeVisible();
+  await expect(page.getByRole('radio')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Be the first to rate it' })).toHaveCount(0);
+});
+
 test('an account can be deleted, along with its reviews', async ({ page, outside }) => {
   await open(page, `/films/${test.info().project.name === 'phone' ? 20 : 21}`);
   await page.getByRole('main').getByRole('button', { name: 'Sign In' }).click();

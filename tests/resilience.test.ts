@@ -36,7 +36,7 @@ function flakyStorage() {
     getHighlights: () => {
       state.homeReads++;
       return respond({
-        latest: [{ id: '550:a', filmKey: 550, title: 'Fight Club', rating: 8, headline: '', comment: 'Loud.', spoiler: false, updatedAt: '2026-12-01T10:00:00.000Z', authorName: 'Elena' }],
+        latest: [{ id: '550:a', filmKey: 550, title: 'Fight Club', rating: 8, headline: '', comment: 'Loud.', spoiler: false, updatedAt: '2026-12-01T10:00:00.000Z', authorName: 'Elena', authorId: 'a' }],
         mostReviewed: [{ filmKey: 550, title: 'Fight Club', ...summary }],
       });
     },
@@ -51,6 +51,10 @@ function flakyStorage() {
     remove: () => respond(summary),
     removeByAuthor: () => respond(summary),
     removeAll: () => respond([]),
+    getMember: () => respond(null),
+    isBlocked: () => respond(false),
+    setBlocked: () => respond(null),
+    listBlocked: () => respond([]),
   };
   const memory = createMemoryWatchlistStore();
   const watchlistStore: WatchlistStore = {
