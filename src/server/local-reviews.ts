@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
-import type { ReviewItem, ReviewSort } from '../types/cinema.ts';
+import type { BlockedMember, MemberPage, ReviewItem, ReviewSort } from '../types/cinema.ts';
 import {
   countRatings, encodeCursor, REVIEW_PAGE_SIZE, summarizeRatings,
   type FilmReviews, type RatingSummary, type ReviewCursor, type ReviewPage, type VoteResult,
@@ -149,6 +149,76 @@ export function createLocalReviews(db: DatabaseSync) {
       else db.prepare('DELETE FROM review_votes WHERE review_id = ? AND user_id = ?').run(review.id, userId);
       const { count } = db.prepare('SELECT COUNT(*) AS count FROM review_votes WHERE review_id = ?').get(review.id) as { count: number };
       return { status: 'saved', helpful: Number(count), voted: helpful };
+    },
+
+    /** A member's profile and a page of their reviews with text, newest first. Null if there is no such member. */
+    getMember(memberId: number, cursor?: ReviewCursor): MemberPage | null {
+      const user = db.prepare('SELECT id, name FROM users WHERE id = ?').get(memberId) as { id: number; name: string } | undefined;
+      if (!user) return null;
+      const stats = db.prepare(`
+        SELECT COUNT(*) AS ratings, COALESCE(SUM(comment <> ''), 0) AS reviews, MIN(created_at) AS since
+        FROM reviews WHERE user_id = ?
+      `).get(memberId) as { ratings: number; reviews: number; since: string | null };
+      const rows = db.prepare(`
+        SELECT * FROM (
+          SELECT r.id, r.film_id, r.rating, r.headline, r.comment, r.spoiler, r.created_at, r.updated_at,
+                 u.id AS author_id, u.name AS author_name,
+                 (SELECT COUNT(*) FROM review_votes v WHERE v.review_id = r.id) AS helpful,
+                 COALESCE(f.tmdb_id, f.id) AS film_key, f.slug, f.title, f.release_year, f.poster_url
+          FROM reviews r
+          JOIN users u ON u.id = r.user_id
+          JOIN films f ON f.id = r.film_id
+          WHERE r.user_id = ? AND r.comment <> ''
+        ) AS t
+        WHERE ? IS NULL OR (t.updated_at, t.id) < (?, ?)
+        ORDER BY t.updated_at DESC, t.id DESC
+        LIMIT ?
+      `).all(
+        memberId, cursor?.value ?? null, cursor?.value ?? null, cursor ? Number(cursor.id) : null, REVIEW_PAGE_SIZE + 1,
+      ) as unknown as Array<LocalReviewRow & { film_key: number; slug: string; title: string; release_year: number; poster_url: string }>;
+      const page = rows.slice(0, REVIEW_PAGE_SIZE);
+      const last = page.at(-1);
+      return {
+        member: {
+          id: user.id, name: user.name, since: stats.since,
+          ratingCount: Number(stats.ratings), reviewCount: Number(stats.reviews),
+        },
+        reviews: page.map((row) => ({
+          ...mapReview(row, false),
+          film: { tmdbId: row.film_key, slug: row.slug, title: row.title, releaseYear: row.release_year, posterUrl: row.poster_url },
+        })),
+        nextCursor: rows.length > page.length && last ? encodeCursor({ value: last.updated_at, id: String(last.id) }) : null,
+      };
+    },
+
+    isBlocked(userId: number | string): boolean {
+      return db.prepare('SELECT 1 FROM blocked_users b JOIN users u ON u.firebase_uid = b.firebase_uid WHERE u.id = ?').get(userId) !== undefined;
+    },
+
+    /** Null if there is no such member. With `removeContent`, blocking also removes their ratings, reviews and votes. */
+    setBlocked(memberId: number, blocked: boolean, removeContent = false): { films: number[] } | null {
+      const user = db.prepare('SELECT firebase_uid AS uid FROM users WHERE id = ?').get(memberId) as { uid: string | null } | undefined;
+      if (!user) return null;
+      if (!blocked) {
+        db.prepare('DELETE FROM blocked_users WHERE firebase_uid = ?').run(user.uid);
+        return { films: [] };
+      }
+      // An account without a Firebase sign-in can't come back, so there is nothing to block.
+      if (user.uid) db.prepare('INSERT INTO blocked_users (firebase_uid) VALUES (?) ON CONFLICT DO NOTHING').run(user.uid);
+      if (removeContent) {
+        // Votes and reports on their reviews go with the reviews.
+        db.prepare('DELETE FROM review_votes WHERE user_id = ?').run(memberId);
+        db.prepare('DELETE FROM reviews WHERE user_id = ?').run(memberId);
+      }
+      return { films: [] };
+    },
+
+    listBlocked(): BlockedMember[] {
+      return (db.prepare(`
+        SELECT u.id, u.name, b.blocked_at AS blockedAt
+        FROM blocked_users b JOIN users u ON u.firebase_uid = b.firebase_uid
+        ORDER BY b.blocked_at DESC, u.id DESC
+      `).all() as Array<{ id: number; name: string; blockedAt: string }>).map((row) => ({ ...row }));
     },
   };
 }

@@ -54,6 +54,10 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+/** For new accounts. Older, shorter passwords still work. */
+export const PASSWORD_MIN_LENGTH = 8;
+const PASSWORD_TOO_SHORT = `Password must be at least ${PASSWORD_MIN_LENGTH} characters.`;
+
 // Firebase drops an unconfirmed password once its owner signs in with Google, so point to that too.
 const WRONG_PASSWORD = 'Invalid email or password. If you’ve signed in with Google before, use Continue with Google.';
 const GOOGLE_CLOSED = 'The Google window closed before you finished signing in. Please try again.';
@@ -65,7 +69,8 @@ const FIREBASE_ERRORS: Record<string, string> = {
   'auth/wrong-password': WRONG_PASSWORD,
   'auth/user-not-found': WRONG_PASSWORD,
   'auth/email-already-in-use': 'An account with this email already exists.',
-  'auth/weak-password': 'Password must be at least 6 characters.',
+  'auth/weak-password': PASSWORD_TOO_SHORT,
+  'auth/password-does-not-meet-requirements': PASSWORD_TOO_SHORT,
   'auth/invalid-email': 'Please enter a valid email address.',
   'auth/too-many-requests': 'Too many attempts. Please wait a few minutes and try again.',
   'auth/popup-closed-by-user': GOOGLE_CLOSED,
@@ -234,6 +239,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signup = useCallback(
     async (name: string, email: string, password: string) => {
+      if (password.length < PASSWORD_MIN_LENGTH) throw new Error(PASSWORD_TOO_SHORT);
       let created = false;
       try {
         await finishAuth(async () => {

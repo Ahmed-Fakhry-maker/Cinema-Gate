@@ -9,7 +9,7 @@ import { createApp } from '../src/server/app.ts';
 import type { IdTokenVerifier } from '../src/server/auth.ts';
 import { DatabaseSync } from 'node:sqlite';
 import { createDatabase, initializeSchema } from '../src/server/db.ts';
-import { authorKey, convertRatingsToTenScale, createFirestoreReviewStore } from '../src/server/reviews.ts';
+import { authorKey, buildMemberProfiles, convertRatingsToTenScale, createFirestoreReviewStore } from '../src/server/reviews.ts';
 import { createFirestoreReportStore } from '../src/server/reports.ts';
 import { createFirestoreWatchlistStore, createMemoryWatchlistStore, migrateSqliteWatchlist } from '../src/server/watchlist.ts';
 import {
@@ -361,6 +361,112 @@ it('moves Firestore ratings to the 1–10 scale once, keeping a copy, then takes
     assert.equal((await call('/api/films/550/review', ELENA, 'DELETE')).status, 200);
     assert.equal((await film()).reviewCount, 2);
     assert.equal((await film()).averageRating, 8);
+  } finally {
+    if (server) {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server!.close(() => resolve()));
+    }
+    db.close();
+    await deleteApp(admin);
+  }
+});
+
+it('builds member profiles from stored ratings once, keeps them up to date, and enforces blocks in Firestore', {
+  skip: !process.env.FIRESTORE_EMULATOR_HOST,
+}, async () => {
+  const admin = initializeApp({ projectId: `demo-members-${Date.now().toString(36)}` }, 'test-firestore-members');
+  const firestore = getFirestore(admin);
+  const db = createDatabase(':memory:');
+  let server: http.Server | undefined;
+  try {
+    const elena = authorKey('uid-elena');
+    const films = firestore.collection('filmReviews');
+    // Already out of 10, from before profiles: a written review without `uid`, and a rating alone with it.
+    await firestore.collection('meta').doc('ratingScale').set({ scale: 10 });
+    const stored = (tmdbId: number, title: string, rating: number, comment: string, at: string, authorName: string) =>
+      ({ tmdbId, title, rating, headline: '', comment, spoiler: false, helpful: 0, scale: 10, authorName, createdAt: at, updatedAt: at });
+    await films.doc('550').set({ sum: 8, count: 1, counts: { 8: 1 }, written: 1, scale: 10, lastReviewedAt: '2026-12-01T00:00:00.000Z' });
+    await films.doc('550').collection('reviews').doc(elena).set(stored(550, 'Fight Club', 8, 'Loud.', '2026-12-01T00:00:00.000Z', 'Elena'));
+    await films.doc('27205').set({ sum: 6, count: 1, counts: { 6: 1 }, written: 0, scale: 10 });
+    await films.doc('27205').collection('ratings').doc(elena)
+      .set({ ...stored(27205, 'Inception', 6, '', '2026-12-05T00:00:00.000Z', 'Elena Rostova'), uid: 'uid-elena' });
+
+    assert.deepEqual((await Promise.all([buildMemberProfiles(firestore), buildMemberProfiles(firestore)])).filter((n) => n > 1), []);
+    assert.equal(await buildMemberProfiles(firestore), 0, 'a later start changes nothing');
+
+    server = createApp(db, {
+      tmdbClient: createStubTmdbClient(),
+      verifyIdToken: fakeVerifier,
+      watchlistStore: createFirestoreWatchlistStore(firestore),
+      reviewStore: createFirestoreReviewStore(firestore),
+      reportStore: createFirestoreReportStore(firestore),
+      moderatorEmails: ['marcus@cinemagate.example'],
+    }).listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const call = async (route: string, token?: string, method = 'GET', data?: object) => {
+      const response = await fetch(base + route, {
+        method,
+        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), 'Content-Type': 'application/json' },
+        body: data ? JSON.stringify(data) : undefined,
+      });
+      return { status: response.status, body: await response.json() };
+    };
+    const profile = async () => (await call(`/api/members/${elena}`)).body;
+
+    let page = await profile();
+    assert.deepEqual(page.member, { id: elena, name: 'Elena Rostova', since: '2026-12-01T00:00:00.000Z', ratingCount: 2, reviewCount: 1 });
+    assert.deepEqual(page.reviews.map((r: { comment: string; film: { title: string } }) => [r.comment, r.film.title]), [['Loud.', 'Fight Club']]);
+    assert.ok(!JSON.stringify(page).includes('uid-elena'), 'account ids stay on the server');
+    assert.equal((await call('/api/auth/me', ELENA)).body.user.memberId, elena);
+    assert.equal((await call(`/api/members/${'0'.repeat(64)}`)).status, 404);
+    assert.equal((await call('/api/members/uid-elena')).status, 404);
+
+    // Adding and removing text moves a review in and out of the list without changing the number of ratings.
+    assert.equal((await call('/api/films/27205/review', ELENA, 'PUT', { rating: 7, comment: 'Clever.' })).status, 200);
+    page = await profile();
+    assert.deepEqual([page.member.ratingCount, page.member.reviewCount], [2, 2]);
+    assert.deepEqual(page.reviews.map((r: { comment: string }) => r.comment), ['Clever.', 'Loud.']);
+    assert.equal((await call('/api/films/27205/review', ELENA, 'PUT', { rating: 7 })).status, 200);
+    page = await profile();
+    assert.deepEqual([page.member.ratingCount, page.member.reviewCount, page.reviews.length], [2, 1, 1]);
+    assert.equal((await call('/api/films/27205/review', ELENA, 'DELETE')).status, 200);
+    assert.deepEqual([(await profile()).member.ratingCount, (await profile()).member.since], [1, '2026-12-01T00:00:00.000Z']);
+
+    // More than one page of reviews, without an extra index.
+    const batch = firestore.batch();
+    for (let i = 0; i < 24; i++) {
+      const at = `2026-11-${String(i + 1).padStart(2, '0')}T00:00:00.000Z`;
+      batch.set(films.doc(String(9000 + i)).collection('reviews').doc(elena), stored(9000 + i, `Film ${i}`, 5, `Old ${i}`, at, 'Elena'));
+      batch.set(firestore.collection('members').doc(elena).collection('reviews').doc(String(9000 + i)), { tmdbId: 9000 + i, title: `Film ${i}`, updatedAt: at });
+    }
+    await batch.commit();
+    page = await profile();
+    assert.equal(page.reviews.length, 20);
+    const rest = (await call(`/api/members/${elena}?${new URLSearchParams({ cursor: page.nextCursor })}`)).body;
+    assert.deepEqual(rest.reviews.map((r: { comment: string }) => r.comment), ['Old 4', 'Old 3', 'Old 2', 'Old 1', 'Old 0']);
+    assert.equal(rest.nextCursor, null);
+
+    // Blocking stops writes, can clear what was written (with or without `uid`), and survives deleting the account.
+    const block = `/api/moderation/members/${elena}/block`;
+    assert.equal((await call(block, ELENA, 'POST', {})).status, 403);
+    assert.equal((await call(`/api/moderation/members/${authorKey('uid-marcus')}/block`, MARCUS, 'POST', {})).body.code, 'OWN_ACCOUNT');
+    assert.equal((await call(block, MARCUS, 'POST', { removeContent: true })).status, 200);
+    assert.deepEqual((await call('/api/films/550')).body.film.reviewCount, 0);
+    page = await profile();
+    assert.deepEqual([page.reviews.length, page.member.reviewCount, page.member.ratingCount, page.member.since], [0, 0, 0, null]);
+    assert.equal((await call('/api/films/550/review', ELENA, 'PUT', { rating: 9 })).body.code, 'ACCOUNT_BLOCKED');
+    assert.equal((await call('/api/auth/me', ELENA)).body.user.blocked, true);
+    assert.deepEqual((await call('/api/moderation/blocked', MARCUS)).body.blocked.map((m: { name: string }) => m.name), ['Elena Rostova']);
+    assert.equal((await call('/api/account', ELENA, 'DELETE')).status, 200);
+    assert.deepEqual(Object.keys((await firestore.collection('members').doc(elena).get()).data()!).sort(), ['blocked', 'blockedAt']);
+    assert.equal((await call(`/api/members/${elena}`)).status, 404);
+    assert.equal((await call('/api/films/550/review', ELENA, 'PUT', { rating: 9 })).status, 403);
+    assert.equal((await call(block, MARCUS, 'DELETE')).status, 200);
+    assert.equal((await call('/api/films/550/review', ELENA, 'PUT', { rating: 9 })).status, 200);
+    assert.equal((await profile()).member.ratingCount, 1);
+    assert.equal((await call('/api/account', ELENA, 'DELETE')).status, 200);
+    assert.equal((await firestore.collection('members').doc(elena).get()).exists, false);
   } finally {
     if (server) {
       server.closeAllConnections();
@@ -1235,5 +1341,111 @@ describe('Ratings out of 10, headlines, spoilers and helpful votes', () => {
     assert.equal((await apiFetch('/api/films/27205/reviews?sort=best')).status, 400);
     assert.equal((await apiFetch('/api/films/27205/reviews?sort=highest&cursor=2026-12-01%2010%3A00%3A00%7C5')).status, 400);
     assert.equal((await apiFetch('/api/films/27205/reviews?sort=newest&cursor=7%7C5')).status, 400);
+  });
+});
+
+describe('Member pages and blocking', () => {
+  const { db, apiFetch } = useApp();
+  const ANA = 'uid-page-ana|page-ana@cinemagate.example|Ana';
+  const BEN = 'uid-page-ben|page-ben@cinemagate.example|Ben';
+  const put = (token: string, body: unknown, film = 550) =>
+    apiFetch(`/api/films/${film}/review`, { token, method: 'PUT', body: JSON.stringify(body) });
+  const me = async (token: string) =>
+    (await apiFetch('/api/auth/me', { token })).body.user as { memberId: number; blocked: boolean };
+  const block = (id: number | string, token = MARCUS, removeContent = false) =>
+    apiFetch(`/api/moderation/members/${id}/block`, { token, method: 'POST', body: JSON.stringify({ removeContent }) });
+  type Page = {
+    member: { id: number; name: string; since: string | null; ratingCount: number; reviewCount: number };
+    reviews: Array<{ id: number; comment: string; spoiler: boolean; film: { tmdbId: number; title: string } }>;
+    nextCursor: string | null;
+  };
+
+  it('shows a member’s name, counts and reviews to anyone, and nothing private', async () => {
+    const saved = await put(ANA, { rating: 8, comment: 'Loud and clever.', spoiler: true });
+    assert.equal((await put(ANA, { rating: 6 }, 27205)).status, 200);
+    const { memberId } = await me(ANA);
+    assert.equal((saved.body.review as { author: { id: number } }).author.id, memberId, 'reviews link to the page');
+
+    const { status, body } = await apiFetch(`/api/members/${memberId}`);
+    const page = body as unknown as Page;
+    assert.equal(status, 200);
+    assert.equal(page.member.name, 'Ana');
+    assert.deepEqual([page.member.ratingCount, page.member.reviewCount], [2, 1]);
+    assert.ok(page.member.since);
+    assert.deepEqual(page.reviews.map((review) => [review.comment, review.spoiler, review.film.title]), [['Loud and clever.', true, 'Fight Club']]);
+    assert.ok(!/uid-|@/.test(JSON.stringify(page)), 'no account id or email');
+    const { latestReviews } = (await apiFetch('/api/home')).body as { latestReviews: Array<{ authorId: number }> };
+    assert.ok(latestReviews.some((review) => review.authorId === memberId));
+
+    for (const id of ['999999', 'abc', '0', '1.5']) assert.equal((await apiFetch(`/api/members/${id}`)).status, 404, id);
+    assert.equal((await apiFetch(`/api/members/${memberId}?cursor=nonsense`)).body.code, 'INVALID_CURSOR');
+  });
+
+  it('pages through a long list of reviews once each, newest first', async () => {
+    const { memberId } = await me(BEN);
+    const addFilm = db.prepare(`
+      INSERT INTO films (tmdb_id, slug, title, release_year, genre, genres_json, director, runtime_minutes, country, plot_brief, poster_url, backdrop_url)
+      VALUES (?, ?, ?, 2000, 'Drama', '["Drama"]', 'D', 90, 'X', 'Plot.', '', '')`);
+    const addReview = db.prepare("INSERT INTO reviews (film_id, user_id, rating, comment, created_at, updated_at) VALUES (?, ?, 5, ?, ?, ?)");
+    for (let i = 0; i < 23; i++) {
+      const filmId = Number(addFilm.run(7000 + i, String(7000 + i), `Film ${i}`).lastInsertRowid);
+      const at = `2026-12-01 10:${String(Math.floor(i / 2)).padStart(2, '0')}:00`; // pairs share a time
+      addReview.run(filmId, memberId, `Note ${i}`, at, at);
+    }
+    const first = (await apiFetch(`/api/members/${memberId}`)).body as unknown as Page;
+    assert.equal(first.reviews.length, 20);
+    const second = (await apiFetch(`/api/members/${memberId}?${new URLSearchParams({ cursor: first.nextCursor! })}`)).body as unknown as Page;
+    assert.equal(second.nextCursor, null);
+    assert.deepEqual([...first.reviews, ...second.reviews].map((review) => review.comment),
+      Array.from({ length: 23 }, (_, index) => `Note ${22 - index}`));
+  });
+
+  it('blocks a member from everything others can see, until a moderator unblocks them', async () => {
+    const pest = 'uid-pest|pest@cinemagate.example|Pest';
+    const saved = await put(pest, { rating: 1, comment: 'Buy my things.' });
+    const reviewId = (saved.body.review as { id: number }).id;
+    const other = (await put(ANA, { rating: 8, comment: 'Loud and clever.' })).body.review as { id: number };
+    assert.equal((await apiFetch(`/api/reviews/${other.id}/helpful`, { token: pest, method: 'POST' })).status, 200);
+    const { memberId, blocked } = await me(pest);
+    assert.equal(blocked, false);
+
+    for (const token of [ANA, `${MARCUS}|0|unconfirmed`]) assert.equal((await block(memberId, token)).status, 403);
+    assert.equal((await apiFetch(`/api/moderation/members/${memberId}/block`, { method: 'POST' })).status, 403);
+    assert.equal((await apiFetch('/api/moderation/blocked', { token: ANA })).status, 403);
+    assert.equal((await block(999_999)).status, 404);
+    assert.equal((await block((await me(MARCUS)).memberId)).body.code, 'OWN_ACCOUNT');
+
+    assert.equal((await block(memberId)).status, 200);
+    assert.equal((await block(memberId)).status, 200, 'repeating is harmless');
+    assert.equal((await me(pest)).blocked, true);
+    const report = { method: 'POST', body: JSON.stringify({ reason: 'spam' }) };
+    for (const refused of [
+      await put(pest, { rating: 2 }),
+      await apiFetch(`/api/reviews/${other.id}/helpful`, { token: pest, method: 'POST' }),
+      await apiFetch(`/api/reviews/${other.id}/report`, { token: pest, ...report }),
+    ]) {
+      assert.equal(refused.status, 403);
+      assert.equal(refused.body.code, 'ACCOUNT_BLOCKED');
+    }
+    // They keep what is private to them, and may take back what they said.
+    assert.equal((await apiFetch('/api/watchlist/27205', { token: pest, method: 'POST' })).status, 201);
+    assert.equal((await apiFetch(`/api/reviews/${other.id}/helpful`, { token: pest, method: 'DELETE' })).status, 200);
+    assert.equal((await put(ANA, { rating: 9, comment: 'Still loud.' })).status, 200, 'nobody else is affected');
+    const list = (await apiFetch('/api/moderation/blocked', { token: MARCUS })).body.blocked as Array<{ id: number; name: string }>;
+    assert.deepEqual(list.map(({ id, name }) => [id, name]), [[memberId, 'Pest']]);
+
+    // Without asking for it, their reviews stay. Asking removes them.
+    const reviews = async () => ((await apiFetch('/api/films/550/reviews')).body.reviews as Array<{ id: number }>).map(({ id }) => id);
+    assert.ok((await reviews()).includes(reviewId));
+    assert.equal((await block(memberId, MARCUS, true)).status, 200);
+    assert.ok(!(await reviews()).includes(reviewId));
+
+    // Deleting the account doesn't lift the block.
+    assert.equal((await apiFetch('/api/account', { token: pest, method: 'DELETE' })).status, 200);
+    assert.equal((await put(pest, { rating: 1 })).body.code, 'ACCOUNT_BLOCKED');
+
+    const again = (await me(pest)).memberId;
+    assert.equal((await apiFetch(`/api/moderation/members/${again}/block`, { token: MARCUS, method: 'DELETE' })).status, 200);
+    assert.equal((await put(pest, { rating: 5 })).status, 200);
   });
 });

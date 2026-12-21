@@ -14,6 +14,7 @@ export type Route =
   | { view: 'privacy' }
   | { view: 'moderation' }
   | { view: 'film'; slug: string }
+  | { view: 'member'; id: string }
   | { view: 'not-found' };
 
 export function parseRoute(pathname: string): Route {
@@ -23,6 +24,8 @@ export function parseRoute(pathname: string): Route {
   if (path === '/watchlist') return { view: 'watchlist' };
   if (path === '/privacy') return { view: 'privacy' };
   if (path === '/moderation') return { view: 'moderation' };
+  const member = path.match(/^\/members\/([a-z0-9]{1,64})$/);
+  if (member) return { view: 'member', id: member[1] };
   const film = path.match(/^\/films\/([^/]+)$/);
   if (!film) return { view: 'not-found' };
   try {
@@ -35,6 +38,11 @@ export function parseRoute(pathname: string): Route {
 
 export function filmPath(slug: string): string {
   return `/films/${encodeURIComponent(slug)}`;
+}
+
+/** A member's public profile, by the id their reviews are shown with. */
+export function memberPath(id: number | string): string {
+  return `/members/${encodeURIComponent(id)}`;
 }
 
 /** Reads catalogue filters from a query string, ignoring anything invalid. */

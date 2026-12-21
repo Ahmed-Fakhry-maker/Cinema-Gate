@@ -6,7 +6,7 @@ const RESTORE_WAIT_MS = 5000;
 /** What we keep in history.state: an id for the entry, and the list a film was opened from. */
 interface EntryState {
   key: string;
-  from?: 'home' | 'catalogue' | 'watchlist';
+  from?: 'home' | 'catalogue' | 'watchlist' | 'member';
 }
 
 interface HistoryEntry extends EntryState {

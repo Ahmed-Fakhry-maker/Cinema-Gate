@@ -1,9 +1,10 @@
-import { ChevronDown, Flag, KeyRound, LogOut, ShieldCheck, Trash2 } from 'lucide-react';
+import { ChevronDown, Flag, KeyRound, LogOut, ShieldCheck, Trash2, UserRound } from 'lucide-react';
 import { lazy, Suspense, useEffect, useId, useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext.tsx';
 import { useToast } from '../context/ToastContext.tsx';
 import { api } from '../lib/api.ts';
 import { firebaseAuth } from '../lib/firebase.ts';
+import { memberPath } from '../lib/routes.ts';
 import type { User } from '../types/cinema.ts';
 import { AppLink } from './AppLink.tsx';
 
@@ -90,6 +91,19 @@ export function AccountMenu({ user, onNavigate }: { user: User; onNavigate: (pat
             <p className="text-sm font-semibold text-white truncate">{user.name}</p>
             <p className="mt-0.5 text-xs text-[#A1A1AA] truncate" title={user.email}>{user.email}</p>
           </div>
+          {user.memberId !== undefined && (
+            <AppLink
+              href={memberPath(user.memberId)}
+              className={ITEM_CLASS}
+              onNavigate={() => {
+                setOpen(false);
+                onNavigate(memberPath(user.memberId!));
+              }}
+            >
+              <UserRound className="w-4 h-4" aria-hidden="true" />
+              Your reviews
+            </AppLink>
+          )}
           {user.moderator && (
             <AppLink
               href="/moderation"

@@ -1,6 +1,6 @@
 import { X } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
-import { useAuth, type AuthMode } from '../context/AuthContext.tsx';
+import { PASSWORD_MIN_LENGTH, useAuth, type AuthMode } from '../context/AuthContext.tsx';
 import { ConfirmEmailPrompt } from './ConfirmEmailPrompt.tsx';
 import { Modal } from './Modal.tsx';
 
@@ -161,10 +161,10 @@ export default function AuthDialog() {
                   type={showPassword ? 'text' : 'password'}
                   autoComplete={authMode === 'signup' ? 'new-password' : 'current-password'}
                   required
-                  minLength={authMode === 'signup' ? 6 : undefined}
+                  minLength={authMode === 'signup' ? PASSWORD_MIN_LENGTH : undefined}
                   value={password}
                   onChange={(event) => setPassword(event.target.value)}
-                  placeholder={authMode === 'signup' ? 'At least 6 characters' : undefined}
+                  placeholder={authMode === 'signup' ? `At least ${PASSWORD_MIN_LENGTH} characters` : undefined}
                   className={`${INPUT_CLASS} pr-16`}
                 />
                 <button

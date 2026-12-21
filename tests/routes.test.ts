@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { cataloguePath, filmPath, movedPath, parseCatalogueQuery, parseRoute } from '../src/lib/routes.ts';
+import { cataloguePath, filmPath, memberPath, movedPath, parseCatalogueQuery, parseRoute } from '../src/lib/routes.ts';
 
 test('addresses map to pages, and unknown or malformed ones are handled', () => {
   assert.deepEqual(parseRoute('/'), { view: 'home' });
@@ -11,7 +11,8 @@ test('addresses map to pages, and unknown or malformed ones are handled', () => 
   assert.deepEqual(parseRoute('/films/550'), { view: 'film', slug: '550' });
   assert.deepEqual(parseRoute(filmPath('a b/c')), { view: 'film', slug: 'a b/c' });
   assert.deepEqual(parseRoute('/films/%E0%A4'), { view: 'film', slug: '%E0%A4' });
-  for (const path of ['/nope', '/films', '/films/1/2', '/watchlist/x']) assert.equal(parseRoute(path).view, 'not-found');
+  assert.deepEqual(parseRoute(memberPath('ab12')), { view: 'member', id: 'ab12' });
+  for (const path of ['/nope', '/members', '/members/a/b', '/members/%E0%A4', '/films', '/films/1/2', '/watchlist/x']) assert.equal(parseRoute(path).view, 'not-found');
 });
 
 test('catalogue filters survive a round trip through the address', () => {

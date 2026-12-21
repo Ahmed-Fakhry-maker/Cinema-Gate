@@ -22,7 +22,7 @@ function excerpt(comment: string): string {
 function readLocalHighlights(db: DatabaseSync, latestLimit: number, filmLimit: number): ReviewHighlights {
   const latest = (db.prepare(`
     SELECT r.id, COALESCE(f.tmdb_id, f.id) AS filmKey, f.title, r.rating, r.headline, r.comment, r.spoiler,
-           r.updated_at AS updatedAt, u.name AS authorName
+           r.updated_at AS updatedAt, u.name AS authorName, u.id AS authorId
     FROM reviews r
     JOIN users u ON u.id = r.user_id
     JOIN films f ON f.id = r.film_id
@@ -45,18 +45,12 @@ function readLocalHighlights(db: DatabaseSync, latestLimit: number, filmLimit: n
   };
 }
 
-/** The home page: what members wrote lately, and charts. The same for everyone, so it is shared and cached. */
-export function createHome(
-  db: DatabaseSync,
-  tmdb: TmdbClient,
-  reviewStore: ReviewStore | undefined,
-  readOptional: ReturnType<typeof createOptionalReader>,
-  /** How long to keep an answer with parts missing. Short, but long enough to spare a struggling service. */
-  retryMs = 15_000,
-) {
-  let cached: { expiresAt: number; data: Promise<HomeResponse> } | undefined;
-
-  async function findFilm(filmKey: number, title: string): Promise<{ film: HomeFilm; failed: boolean }> {
+/**
+ * Finds a film's title, year and poster by its TMDB id (its local id for old films), from the films table or
+ * else from TMDB. `failed` means TMDB could not be reached, so the answer is a stand-in worth retrying.
+ */
+export function createFilmFinder(db: DatabaseSync, tmdb: TmdbClient) {
+  return async function findFilm(filmKey: number, title: string): Promise<{ film: HomeFilm; failed: boolean }> {
     let failed = false;
     const find = () => db.prepare(
       'SELECT id, tmdb_id, slug, title, release_year, poster_url FROM films WHERE tmdb_id = ? OR (tmdb_id IS NULL AND id = ?)',
@@ -77,7 +71,21 @@ export function createHome(
         ? { tmdbId: row.tmdb_id ?? row.id, slug: row.slug, title: row.title, releaseYear: row.release_year, posterUrl: row.poster_url }
         : { tmdbId: filmKey, slug: String(filmKey), title, releaseYear: 0, posterUrl: '' },
     };
-  }
+  };
+}
+
+/** The home page: what members wrote lately, and charts. The same for everyone, so it is shared and cached. */
+export function createHome(
+  db: DatabaseSync,
+  tmdb: TmdbClient,
+  reviewStore: ReviewStore | undefined,
+  readOptional: ReturnType<typeof createOptionalReader>,
+  /** How long to keep an answer with parts missing. Short, but long enough to spare a struggling service. */
+  retryMs = 15_000,
+) {
+  let cached: { expiresAt: number; data: Promise<HomeResponse> } | undefined;
+
+  const findFilm = createFilmFinder(db, tmdb);
 
   async function load(): Promise<{ data: HomeResponse; complete: boolean }> {
     const [highlights, top] = await Promise.all([
@@ -103,8 +111,10 @@ export function createHome(
       complete: highlights !== null && !top.error && [...films.values()].every(({ failed }) => !failed),
       data: {
         // A spoiler's text stays on the film page, behind its warning.
-        latestReviews: (highlights?.latest ?? []).map(({ id, filmKey, rating, headline, comment, spoiler, updatedAt, authorName }) =>
-          ({ id, rating, headline, comment: spoiler ? '' : excerpt(comment), spoiler, updatedAt, authorName, film: films.get(filmKey)!.film })),
+        latestReviews: (highlights?.latest ?? []).map(({ id, filmKey, rating, headline, comment, spoiler, updatedAt, authorName, authorId }) => ({
+          id, rating, headline, comment: spoiler ? '' : excerpt(comment), spoiler, updatedAt, authorName, authorId,
+          film: films.get(filmKey)!.film,
+        })),
         mostReviewed: (highlights?.mostReviewed ?? []).map(({ filmKey, averageRating, reviewCount }) =>
           ({ ...films.get(filmKey)!.film, averageRating, reviewCount })),
         topRated: top.movies.slice(0, TOP_RATED_LIMIT).map(({ tmdbId, slug, title, releaseYear, posterUrl, tmdbRating, tmdbVoteCount }) =>

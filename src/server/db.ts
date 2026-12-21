@@ -83,6 +83,13 @@ export function initializeSchema(db: DatabaseSync): void {
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       PRIMARY KEY (review_id, user_id)
     );
+
+    -- Members a moderator stopped from rating, reviewing, voting and reporting.
+    -- Kept by sign-in rather than by account row, so deleting an account can't undo a block.
+    CREATE TABLE IF NOT EXISTS blocked_users (
+      firebase_uid TEXT PRIMARY KEY NOT NULL,
+      blocked_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
   `);
   convertReviewsToTenScale(db);
 

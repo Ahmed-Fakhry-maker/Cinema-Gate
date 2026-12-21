@@ -24,6 +24,7 @@ const loadAuthDialog = () => import('./components/AuthDialog.tsx');
 const AuthDialog = lazy(loadAuthDialog);
 const WatchlistView = lazy(() => import('./components/WatchlistView.tsx'));
 const ModerationView = lazy(() => import('./components/ModerationView.tsx'));
+const MemberView = lazy(() => import('./components/MemberView.tsx'));
 const PrivacyView = lazy(() => import('./components/PrivacyView.tsx'));
 const FilmChatbot = lazy(() => import('./components/FilmChatbot.tsx'));
 
@@ -121,7 +122,8 @@ function CinemaAppShell() {
   };
 
   const openFilm = (slug: string) => {
-    const from = route.view === 'home' || route.view === 'catalogue' || route.view === 'watchlist' ? route.view : undefined;
+    const from = route.view === 'home' || route.view === 'catalogue' || route.view === 'watchlist' || route.view === 'member'
+      ? route.view : undefined;
     navigate(filmPath(slug), { from });
   };
 
@@ -159,7 +161,7 @@ function CinemaAppShell() {
     : route.view === 'not-found' ? 'Page not found'
     : route.view === 'catalogue' ? catalogueTitle || 'Browse Films' : '';
   useEffect(() => {
-    // Film pages set their own title once the film loads.
+    // Film and member pages set their own title once they load.
     document.title = pageTitle ? `${pageTitle} – Cinema Gate` : 'Cinema Gate – Film Reviews and Ratings';
   }, [pageTitle, entry.pathname]);
 
@@ -229,14 +231,17 @@ function CinemaAppShell() {
           <FilmDetailView
             key={route.slug}
             slug={route.slug}
-            backLabel={entry.from === 'watchlist' ? 'Back to Watchlist' : entry.from === 'home' ? 'Back to Home' : 'Back to Browse'}
+            backLabel={entry.from === 'watchlist' ? 'Back to Watchlist' : entry.from === 'home' ? 'Back to Home' : entry.from === 'member' ? 'Back to Member' : 'Back to Browse'}
             onBack={closeFilm}
+            onNavigate={navigate}
             onFilmChanged={handleFilmChanged}
           />
+        ) : route.view === 'member' ? (
+          <MemberView key={route.id} id={route.id} onOpenFilm={openFilm} onBrowse={() => navigate('/browse')} />
         ) : route.view === 'privacy' ? (
           <PrivacyView onOpenCookieSettings={() => setAnalyticsBanner('reopened')} />
         ) : moderating ? (
-          <ModerationView onOpenFilm={openFilm} onReviewRemoved={handleFilmChanged} />
+          <ModerationView onNavigate={navigate} onOpenFilm={openFilm} onReviewRemoved={handleFilmChanged} />
         ) : route.view === 'moderation' && authLoading ? (
           <div className="min-h-screen" aria-busy="true" />
         ) : route.view === 'not-found' || route.view === 'moderation' ? (

@@ -4,6 +4,10 @@ export interface User {
   email: string;
   /** May see and act on reported reviews. */
   moderator?: boolean;
+  /** A moderator stopped them from rating, reviewing, voting and reporting. */
+  blocked?: boolean;
+  /** Where their public profile is: /members/{memberId}. */
+  memberId?: number | string;
 }
 
 export interface GenreOption {
@@ -48,6 +52,7 @@ export interface ReviewItem {
   createdAt: string;
   updatedAt: string;
   author: {
+    /** Public: the address of their profile is /members/{id}. Never their account id or email. */
     id: number | string;
     name: string;
   };
@@ -124,10 +129,36 @@ export type HomeFilm = Pick<FilmSummary, 'tmdbId' | 'slug' | 'title' | 'releaseY
 export interface HomeResponse {
   /** One review per film, newest first. Long ones are shortened, and the text of spoilers is left out. */
   latestReviews: Array<Pick<ReviewItem, 'id' | 'rating' | 'headline' | 'comment' | 'spoiler' | 'updatedAt'> & {
-    authorName: string; film: HomeFilm;
+    authorName: string; authorId: ReviewItem['author']['id']; film: HomeFilm;
   }>;
   mostReviewed: Array<HomeFilm & Pick<FilmSummary, 'averageRating' | 'reviewCount'>>;
   topRated: Array<HomeFilm & Pick<FilmSummary, 'tmdbRating' | 'tmdbVoteCount'>>;
   /** Review storage did not respond, so the lists of reviews are empty rather than known. */
   reviewsUnavailable: boolean;
+}
+
+/** A member's public page. Ratings without text are counted, not listed. */
+export interface MemberProfile {
+  id: ReviewItem['author']['id'];
+  name: string;
+  /** When they first rated a film, or null if they have no ratings left. */
+  since: string | null;
+  ratingCount: number;
+  reviewCount: number;
+}
+
+export type MemberReview = ReviewItem & { film: HomeFilm };
+
+export interface MemberPage {
+  member: MemberProfile;
+  /** Their reviews with text, newest first. */
+  reviews: MemberReview[];
+  nextCursor: string | null;
+}
+
+/** For moderators. */
+export interface BlockedMember {
+  id: ReviewItem['author']['id'];
+  name: string;
+  blockedAt: string;
 }

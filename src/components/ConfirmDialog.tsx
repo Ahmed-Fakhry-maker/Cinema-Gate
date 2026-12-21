@@ -1,20 +1,23 @@
-import { useId } from 'react';
+import { useId, type ReactNode } from 'react';
 import { Modal } from './Modal.tsx';
 
 interface ConfirmDialogProps {
   title: string;
   message: string;
   confirmLabel: string;
+  /** Extra choices, shown under the message. */
+  children?: ReactNode;
   onConfirm: () => void;
   onCancel: () => void;
 }
 
-export function ConfirmDialog({ title, message, confirmLabel, onConfirm, onCancel }: ConfirmDialogProps) {
+export function ConfirmDialog({ title, message, confirmLabel, children, onConfirm, onCancel }: ConfirmDialogProps) {
   const headingId = useId();
   return (
     <Modal labelledBy={headingId} onClose={onCancel}>
       <h2 id={headingId} className="font-display text-2xl font-semibold text-white">{title}</h2>
       <p className="mt-3 text-sm text-[#A1A1AA] leading-relaxed">{message}</p>
+      {children}
       <div className="mt-6 flex flex-wrap justify-end gap-3">
         <button
           type="button"

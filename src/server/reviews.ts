@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { FieldPath, type DocumentReference, type Firestore } from 'firebase-admin/firestore';
-import type { RatingCounts, ReviewItem, ReviewSort } from '../types/cinema.ts';
+import { FieldPath, FieldValue, type DocumentReference, type Firestore } from 'firebase-admin/firestore';
+import type { BlockedMember, MemberProfile, RatingCounts, ReviewItem, ReviewSort } from '../types/cinema.ts';
 
 export const REVIEW_PAGE_SIZE = 20;
 /** Ratings run from 1 to 10. Before December 2026 they ran from 1 to 5, and were doubled once. */
@@ -37,12 +37,17 @@ export interface ReviewHighlights {
   /** The newest review with text of each recently reviewed film, newest first. */
   latest: Array<{
     id: number | string; filmKey: number; title: string; rating: number; headline: string; comment: string;
-    spoiler: boolean; updatedAt: string; authorName: string;
+    spoiler: boolean; updatedAt: string; authorName: string; authorId: number | string;
   }>;
   mostReviewed: Array<RatingSummary & { filmKey: number; title: string }>;
 }
 
 export type VoteResult = { status: 'saved'; helpful: number; voted: boolean } | { status: 'own' } | { status: 'missing' };
+
+/** A member's public page. The caller looks up each film; `title` is what it was called when reviewed. */
+export type MemberReviews = {
+  member: MemberProfile; reviews: Array<{ review: ReviewItem; title: string }>; nextCursor: string | null;
+};
 
 export interface ReviewStore {
   getHighlights(latestLimit: number, filmLimit: number): Promise<ReviewHighlights>;
@@ -60,8 +65,18 @@ export interface ReviewStore {
   remove(uid: string, tmdbId: number): Promise<RatingSummary | null>;
   /** Deletes a review found by the author id it is shown with, for moderation. */
   removeByAuthor(tmdbId: number, authorId: string): Promise<RatingSummary | null>;
-  /** Deletes everything the user wrote and every vote they gave. Safe to repeat. Returns the films affected. */
+  /** Deletes everything the user wrote, every vote they gave, and their profile. Safe to repeat. Returns the films affected. */
   removeAll(uid: string): Promise<number[]>;
+  /** A member's profile and a page of their reviews with text, newest first. Null if there is no such member. */
+  getMember(memberId: string, cursor?: ReviewCursor): Promise<MemberReviews | null>;
+  /** A moderator stopped this person from rating, reviewing, voting and reporting. */
+  isBlocked(uid: string): Promise<boolean>;
+  /**
+   * Blocks or unblocks a member, by the id their reviews are shown with. With `removeContent`, blocking also
+   * removes every rating and review they made and every vote they gave. Null if there is no such member.
+   */
+  setBlocked(memberId: string, blocked: boolean, removeContent?: boolean): Promise<{ films: number[] } | null>;
+  listBlocked(): Promise<BlockedMember[]>;
 }
 
 export function summarizeRatings(sum: number, count: number): RatingSummary {
@@ -70,6 +85,11 @@ export function summarizeRatings(sum: number, count: number): RatingSummary {
 
 /** Position after a review in a sorted list: the sorted value, then the id to separate equal values. */
 export type ReviewCursor = { value: string | number; id: string };
+
+/** The id a member's profile and reviews are shown with, or null if this can't be one. */
+export function parseMemberId(raw: string): string | null {
+  return /^[a-f0-9]{64}$/.test(raw) ? raw : null;
+}
 
 export function encodeCursor({ value, id }: ReviewCursor): string {
   return `${value}|${id}`;
@@ -155,6 +175,69 @@ function buildTotals(counts: RatingCounts, written: number, lastReviewedAt: stri
   };
 }
 
+/**
+ * members/{authorKey} is a member's public profile, keyed like their reviews so its address says nothing about
+ * the account. `uid` never leaves the server, and is missing for members whose reviews all predate it.
+ * members/{authorKey}/reviews/{tmdbId} lists the films they wrote about, so the profile needs no extra index.
+ */
+type StoredMember = {
+  uid?: string;
+  /** Missing once the account is deleted. Then only a block is left, so deleting an account can't undo it. */
+  name?: string;
+  since: string | null; ratingCount: number; reviewCount: number;
+  blocked?: boolean; blockedAt?: string;
+};
+const MEMBERS_VERSION = 1;
+
+/**
+ * Builds every member's profile from the ratings already stored, once. From then on each save and removal
+ * keeps it up to date in the same transaction. Returns the number of members found.
+ */
+export async function buildMemberProfiles(db: Firestore): Promise<number> {
+  const marker = db.collection('meta').doc('members');
+  if ((await marker.get()).get('version') === MEMBERS_VERSION) return 0;
+  type Found = StoredMember & { nameAt: string; reviews: Array<{ tmdbId: number; title: string; updatedAt: string }> };
+  const found = new Map<string, Found>();
+  for (const film of await db.collection('filmReviews').listDocuments()) {
+    const [written, ratingsOnly] = await Promise.all([film.collection('reviews').get(), film.collection('ratings').get()]);
+    for (const doc of [...written.docs, ...ratingsOnly.docs]) {
+      const data = doc.data() as StoredReview;
+      const member: Found = found.get(doc.id)
+        ?? { name: data.authorName, nameAt: '', since: data.createdAt, ratingCount: 0, reviewCount: 0, reviews: [] };
+      member.ratingCount++;
+      if (data.uid) member.uid = data.uid;
+      if (data.updatedAt > member.nameAt) {
+        member.name = data.authorName;
+        member.nameAt = data.updatedAt;
+      }
+      if (!member.since || data.createdAt < member.since) member.since = data.createdAt;
+      if (data.comment) {
+        member.reviewCount++;
+        member.reviews.push({ tmdbId: Number(film.id), title: data.title, updatedAt: data.updatedAt });
+      }
+      found.set(doc.id, member);
+    }
+  }
+  const writes: Array<() => [DocumentReference, object]> = [];
+  for (const [id, member] of found) {
+    const ref = db.collection('members').doc(id);
+    const profile: StoredMember = {
+      name: member.name, since: member.since, ratingCount: member.ratingCount, reviewCount: member.reviewCount,
+      ...(member.uid ? { uid: member.uid } : {}),
+    };
+    writes.push(() => [ref, profile]);
+    for (const review of member.reviews) writes.push(() => [ref.collection('reviews').doc(String(review.tmdbId)), review]);
+  }
+  for (let start = 0; start < writes.length; start += 400) {
+    const batch = db.batch();
+    // Merging keeps a block set while this ran.
+    for (const write of writes.slice(start, start + 400)) batch.set(...write(), { merge: true });
+    await batch.commit();
+  }
+  await marker.set({ version: MEMBERS_VERSION, builtAt: new Date().toISOString(), members: found.size });
+  return found.size;
+}
+
 const SORT_ORDER: Record<ReviewSort, [field: string, direction: 'asc' | 'desc']> = {
   newest: ['updatedAt', 'desc'],
   helpful: ['helpful', 'desc'],
@@ -219,10 +302,12 @@ export function createFirestoreReviewStore(db: Firestore): ReviewStore {
   const ratedFilms = (uid: string) => db.collection('users').doc(uid).collection('ratedFilms');
   // helpfulVotes/{film}_{author}_{voter}. Every query on it uses only equality filters, which need no extra index.
   const votes = db.collection('helpfulVotes');
+  const members = db.collection('members');
 
-  // Every read and write waits for the one-time move to the 1–10 scale. A failed attempt is tried again next time.
+  // Every read and write waits for the one-time moves: to the 1–10 scale, then to member profiles.
+  // A failed attempt is tried again next time.
   let conversion: Promise<unknown> | undefined;
-  const ready = () => (conversion ??= convertRatingsToTenScale(db).catch((err) => {
+  const ready = () => (conversion ??= convertRatingsToTenScale(db).then(() => buildMemberProfiles(db)).catch((err) => {
     conversion = undefined;
     throw err;
   }));
@@ -255,13 +340,22 @@ export function createFirestoreReviewStore(db: Firestore): ReviewStore {
     }
   }
 
-  async function removeReview(tmdbId: number, authorId: string, uid?: string): Promise<RatingSummary | null> {
+  /**
+   * `keepCounts` leaves the member's own counts alone. Removing many at once needs it: every transaction would
+   * change the same member document, and Firestore gives up on some of them.
+   */
+  async function removeReview(
+    tmdbId: number, authorId: string, { uid, keepCounts = false }: { uid?: string; keepCounts?: boolean } = {},
+  ): Promise<RatingSummary | null> {
     await ready();
     const film = filmRef(tmdbId);
     const review = film.collection('reviews').doc(authorId);
     const rating = film.collection('ratings').doc(authorId);
+    const memberRef = members.doc(authorId);
     const result = await db.runTransaction(async (tx) => {
-      const [writtenDoc, ratingDoc, summary] = await tx.getAll(review, rating, film);
+      const [writtenDoc, ratingDoc, summary, memberDoc] = await tx.getAll(
+        review, rating, film, ...(keepCounts ? [] : [memberRef]),
+      );
       const old = (writtenDoc.data() ?? ratingDoc.data()) as StoredReview | undefined;
       const owner = uid ?? old?.uid;
       if (owner) tx.delete(ratedFilms(owner).doc(String(tmdbId)));
@@ -276,6 +370,16 @@ export function createFirestoreReviewStore(db: Firestore): ReviewStore {
       tx.delete(rating);
       if (next.count) tx.set(film, next);
       else tx.delete(film);
+      tx.delete(memberRef.collection('reviews').doc(String(tmdbId)));
+      const member = memberDoc?.data() as StoredMember | undefined;
+      if (member) {
+        const ratingCount = Math.max(0, (member.ratingCount ?? 0) - 1);
+        tx.update(memberRef, {
+          ratingCount,
+          reviewCount: Math.max(0, (member.reviewCount ?? 0) - (writtenDoc.exists ? 1 : 0)),
+          ...(ratingCount === 0 ? { since: null } : {}),
+        });
+      }
       return { summary: summarizeRatings(next.sum, next.count), hadText: writtenDoc.exists };
     });
     if (result?.hadText) await removeVotesFor(tmdbId, authorId);
@@ -301,7 +405,7 @@ export function createFirestoreReviewStore(db: Firestore): ReviewStore {
           .sort((a, b) => b.data.updatedAt.localeCompare(a.data.updatedAt))
           .slice(0, latestLimit)
           .map(({ id, data }) => ({
-            id: `${data.tmdbId}:${id}`, filmKey: data.tmdbId, title: data.title, rating: data.rating,
+            id: `${data.tmdbId}:${id}`, authorId: id, filmKey: data.tmdbId, title: data.title, rating: data.rating,
             headline: data.headline ?? '', comment: data.comment, spoiler: Boolean(data.spoiler),
             updatedAt: data.updatedAt, authorName: data.authorName,
           })),
@@ -393,8 +497,9 @@ export function createFirestoreReviewStore(db: Firestore): ReviewStore {
       const reviewRef = film.collection('reviews').doc(id);
       const ratingRef = film.collection('ratings').doc(id);
       const signal = ratedFilms(uid).doc(String(input.tmdbId));
+      const memberRef = members.doc(id);
       const result = await db.runTransaction(async (tx) => {
-        const [writtenDoc, ratingDoc, summary] = await tx.getAll(reviewRef, ratingRef, film);
+        const [writtenDoc, ratingDoc, summary, memberDoc] = await tx.getAll(reviewRef, ratingRef, film, memberRef);
         const old = (writtenDoc.data() ?? ratingDoc.data()) as StoredReview | undefined;
         const totals = summary.data() as RatingTotals | undefined;
         const updatedAt = new Date().toISOString();
@@ -414,6 +519,15 @@ export function createFirestoreReviewStore(db: Firestore): ReviewStore {
         const next = buildTotals(counts, written, hasText ? updatedAt : totals?.lastReviewedAt);
         tx.set(film, next);
         tx.set(signal, { tmdbId: input.tmdbId, title: input.title, rating: input.rating, updatedAt, scale: SCALE });
+        const member = memberDoc.data() as StoredMember | undefined;
+        tx.set(memberRef, {
+          uid, name: input.authorName, since: member?.since ?? data.createdAt,
+          ratingCount: (member?.ratingCount ?? 0) + (old ? 0 : 1),
+          reviewCount: Math.max(0, (member?.reviewCount ?? 0) + (hasText ? 1 : 0) - (writtenDoc.exists ? 1 : 0)),
+        }, { merge: true });
+        const listed = memberRef.collection('reviews').doc(String(input.tmdbId));
+        if (hasText) tx.set(listed, { tmdbId: input.tmdbId, title: input.title, updatedAt });
+        else tx.delete(listed);
         return {
           response: { ...summarizeRatings(next.sum, next.count), review: toReview(id, data, true) },
           lostText: writtenDoc.exists && !hasText,
@@ -422,28 +536,101 @@ export function createFirestoreReviewStore(db: Firestore): ReviewStore {
       if (result.lostText) await removeVotesFor(input.tmdbId, id);
       return result.response;
     },
-    remove: (uid, tmdbId) => removeReview(tmdbId, authorKey(uid), uid),
+    remove: (uid, tmdbId) => removeReview(tmdbId, authorKey(uid), { uid }),
     removeByAuthor: (tmdbId, authorId) => removeReview(tmdbId, authorId),
     async removeAll(uid) {
       await ready();
-      // Votes this person gave come off the reviews they were given to.
-      const given = (await votes.where('voterUid', '==', uid).get()).docs;
-      for (let start = 0; start < given.length; start += 10) {
-        await Promise.all(given.slice(start, start + 10).map((vote) => db.runTransaction(async (tx) => {
-          const review = filmRef(Number(vote.get('tmdbId'))).collection('reviews').doc(String(vote.get('authorId')));
-          const [reviewDoc, voteDoc] = await tx.getAll(review, vote.ref);
-          if (!voteDoc.exists) return;
-          if (reviewDoc.exists) tx.update(review, { helpful: Math.max(0, Number(reviewDoc.get('helpful') ?? 0) - 1) });
-          tx.delete(vote.ref);
-        })));
+      const films = await removeEverythingBy(authorKey(uid), uid);
+      const ref = members.doc(authorKey(uid));
+      const { blocked, blockedAt } = ((await ref.get()).data() ?? {}) as Partial<StoredMember>;
+      await db.recursiveDelete(ref.collection('reviews'));
+      if (blocked) await ref.set({ blocked, blockedAt });
+      else await ref.delete();
+      return films;
+    },
+    async getMember(memberId, cursor) {
+      await ready();
+      const ref = members.doc(memberId);
+      let query = ref.collection('reviews').orderBy('updatedAt', 'desc').orderBy(FieldPath.documentId(), 'desc');
+      if (cursor) query = query.startAfter(cursor.value, cursor.id);
+      const [memberDoc, listed] = await Promise.all([ref.get(), query.limit(REVIEW_PAGE_SIZE + 1).get()]);
+      const member = memberDoc.data() as StoredMember | undefined;
+      if (!member?.name) return null;
+      const page = listed.docs.slice(0, REVIEW_PAGE_SIZE);
+      const docs = page.length ? await db.getAll(...page.map((doc) => filmRef(Number(doc.id)).collection('reviews').doc(memberId))) : [];
+      const last = page.at(-1);
+      return {
+        member: {
+          id: memberId, name: member.name, since: member.since ?? null,
+          ratingCount: member.ratingCount ?? 0, reviewCount: member.reviewCount ?? 0,
+        },
+        reviews: docs.filter((doc) => doc.exists).map((doc) => {
+          const data = doc.data() as StoredReview;
+          return { review: toReview(doc.id, data, false), title: data.title };
+        }),
+        nextCursor: listed.docs.length > page.length && last
+          ? encodeCursor({ value: String(last.get('updatedAt')), id: last.id })
+          : null,
+      };
+    },
+    async isBlocked(uid) {
+      await ready();
+      return (await members.doc(authorKey(uid)).get()).get('blocked') === true;
+    },
+    async setBlocked(memberId, blocked, removeContent = false) {
+      await ready();
+      const ref = members.doc(memberId);
+      const member = (await ref.get()).data() as StoredMember | undefined;
+      if (!member) return null;
+      if (!blocked && !member.name) {
+        await ref.delete(); // a deleted account left nothing but its block
+        return { films: [] };
       }
-      const tmdbIds = (await ratedFilms(uid).listDocuments()).map((doc) => Number(doc.id));
-      // One transaction per film keeps its average right. A few at a time is gentle on Firestore.
-      for (let start = 0; start < tmdbIds.length; start += 10) {
-        await Promise.all(tmdbIds.slice(start, start + 10).map((tmdbId) => store.remove(uid, tmdbId)));
-      }
-      return tmdbIds;
+      // Blocked first, so nothing new can appear while the rest is removed.
+      await ref.set(
+        blocked ? { blocked: true, blockedAt: new Date().toISOString() } : { blocked: false, blockedAt: FieldValue.delete() },
+        { merge: true },
+      );
+      if (!blocked || !removeContent) return { films: [] };
+      const films = await removeEverythingBy(memberId, member.uid);
+      await ref.update({ ratingCount: 0, reviewCount: 0, since: null });
+      return { films };
+    },
+    async listBlocked() {
+      await ready();
+      const { docs } = await members.where('blocked', '==', true).limit(200).get();
+      return docs
+        .map((doc) => ({ id: doc.id, name: String(doc.get('name') ?? ''), blockedAt: String(doc.get('blockedAt') ?? '') }))
+        .sort((a, b) => b.blockedAt.localeCompare(a.blockedAt));
     },
   };
+
+  /**
+   * Takes back every vote this person gave, then removes every rating they made. Returns the films affected.
+   * Their profile's counts are left for the caller. Without `uid`, only reviews with text can be found.
+   */
+  async function removeEverythingBy(authorId: string, uid?: string): Promise<number[]> {
+    // Votes this person gave come off the reviews they were given to.
+    const given = uid ? (await votes.where('voterUid', '==', uid).get()).docs : [];
+    for (let start = 0; start < given.length; start += 10) {
+      await Promise.all(given.slice(start, start + 10).map((vote) => db.runTransaction(async (tx) => {
+        const review = filmRef(Number(vote.get('tmdbId'))).collection('reviews').doc(String(vote.get('authorId')));
+        const [reviewDoc, voteDoc] = await tx.getAll(review, vote.ref);
+        if (!voteDoc.exists) return;
+        if (reviewDoc.exists) tx.update(review, { helpful: Math.max(0, Number(reviewDoc.get('helpful') ?? 0) - 1) });
+        tx.delete(vote.ref);
+      })));
+    }
+    const [rated, written] = await Promise.all([
+      uid ? ratedFilms(uid).listDocuments() : [],
+      members.doc(authorId).collection('reviews').listDocuments(),
+    ]);
+    const tmdbIds = [...new Set([...rated, ...written].map((doc) => Number(doc.id)))];
+    // One transaction per film keeps its average right. A few at a time is gentle on Firestore.
+    for (let start = 0; start < tmdbIds.length; start += 10) {
+      await Promise.all(tmdbIds.slice(start, start + 10).map((tmdbId) => removeReview(tmdbId, authorId, { uid, keepCounts: true })));
+    }
+    return tmdbIds;
+  }
   return store;
 }
