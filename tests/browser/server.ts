@@ -30,7 +30,7 @@ const FILMS: TmdbMovieRecord[] = Array.from({ length: 130 }, (_, index) => {
     tmdbRating: 7.5,
     tmdbVoteCount: 1000,
     cast: [],
-    trailerKey: null,
+    trailerKey: id === 7 ? 'testTrailer' : null,
   };
 });
 

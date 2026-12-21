@@ -1,5 +1,5 @@
 import { AlertCircle, ArrowLeft, Bookmark, Check, Flag, Star, ThumbsUp, Trash2 } from 'lucide-react';
-import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { useAuth } from '../context/AuthContext.tsx';
 import { useToast } from '../context/ToastContext.tsx';
 import { useWatchlist } from '../context/WatchlistContext.tsx';
@@ -47,6 +47,7 @@ export default function FilmDetailView({ slug, backLabel, onBack, onNavigate, on
   const [rating, setRating] = useState(0);
   const [headline, setHeadline] = useState('');
   const [comment, setComment] = useState('');
+  const commentField = useRef<HTMLTextAreaElement>(null);
   const [spoiler, setSpoiler] = useState(false);
   const [savingReview, setSavingReview] = useState(false);
   const [deletingReview, setDeletingReview] = useState(false);
@@ -217,6 +218,20 @@ export default function FilmDetailView({ slug, backLabel, onBack, onNavigate, on
       setWatchlistBusy(false);
     }
   };
+
+  // Older browsers need an explicit height when the form appears or a saved review loads.
+  useLayoutEffect(() => {
+    const field = commentField.current;
+    if (!field || CSS.supports('field-sizing', 'content')) return;
+    const fit = () => {
+      field.style.height = 'auto';
+      const borders = field.offsetHeight - field.clientHeight;
+      field.style.height = `${field.scrollHeight + borders}px`;
+    };
+    fit();
+    window.addEventListener('resize', fit);
+    return () => window.removeEventListener('resize', fit);
+  }, [comment, user, loading, film?.reviewsUnavailable]);
 
   // Moves to the review form. Someone signing in first gets there once the form appears for them.
   const [goToForm, setGoToForm] = useState(false);
@@ -508,6 +523,12 @@ export default function FilmDetailView({ slug, backLabel, onBack, onNavigate, on
                 </dd>
               </div>
             </dl>
+
+            {film.trailerKey && (
+              <div className="mt-3 sm:max-w-60">
+                <FilmTrailer key={film.trailerKey} videoKey={film.trailerKey} title={film.title} />
+              </div>
+            )}
           </div>
         </section>
 
@@ -627,13 +648,14 @@ export default function FilmDetailView({ slug, backLabel, onBack, onNavigate, on
                       Written Review <span className="font-normal text-[#A1A1AA]">(optional)</span>
                     </label>
                     <textarea
+                      ref={commentField}
                       id="review-comment"
                       rows={4}
                       maxLength={2000}
                       value={comment}
                       onChange={(e) => setComment(e.target.value)}
                       placeholder="Share your thoughts on direction, pacing, performances, or cinematography... or leave this empty to save just your rating."
-                      className="w-full px-3.5 py-2.5 text-base sm:text-sm bg-[#0B0D11] border border-white/15 rounded-lg text-white placeholder:text-[#A1A1AA] focus:outline-none focus:border-[#E5A00D] leading-relaxed"
+                      className="w-full resize-none field-sizing-content min-h-[calc(4lh+1.25rem+2px)] px-3.5 py-2.5 text-base sm:text-sm bg-[#0B0D11] border border-white/15 rounded-lg text-white placeholder:text-[#A1A1AA] focus:outline-none focus:border-[#E5A00D] leading-relaxed"
                     />
                   </div>
 
@@ -848,29 +870,22 @@ export default function FilmDetailView({ slug, backLabel, onBack, onNavigate, on
           )}
         </section>
 
-        {(film.cast?.length > 0 || film.trailerKey) && (
+        {film.cast?.length > 0 && (
           <section aria-labelledby="about-title" className="mt-14 pt-12 border-t border-white/10">
             <h2 id="about-title" className="font-display text-2xl font-semibold text-white">More about this film</h2>
-            {film.cast?.length > 0 && (
-              <div className="mt-6">
-                <h3 className="text-xs uppercase tracking-widest text-[#A1A1AA] font-medium">Featured Cast</h3>
-                <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-3">
-                  {film.cast.map((member) => (
-                    <div key={member.id} className="py-2 border-b border-white/10">
-                      <p className="text-sm font-medium text-white truncate">{member.name}</p>
-                      {member.character && (
-                        <p className="text-xs text-[#A1A1AA] truncate mt-0.5">{member.character}</p>
-                      )}
-                    </div>
-                  ))}
-                </div>
+            <div className="mt-6">
+              <h3 className="text-xs uppercase tracking-widest text-[#A1A1AA] font-medium">Featured Cast</h3>
+              <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-3">
+                {film.cast.map((member) => (
+                  <div key={member.id} className="py-2 border-b border-white/10">
+                    <p className="text-sm font-medium text-white truncate">{member.name}</p>
+                    {member.character && (
+                      <p className="text-xs text-[#A1A1AA] truncate mt-0.5">{member.character}</p>
+                    )}
+                  </div>
+                ))}
               </div>
-            )}
-            {film.trailerKey && (
-              <div className="mt-6 sm:max-w-60">
-                <FilmTrailer key={film.trailerKey} videoKey={film.trailerKey} title={film.title} />
-              </div>
-            )}
+            </div>
           </section>
         )}
       </div>
