@@ -1,8 +1,7 @@
 import { Search, Star } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { api } from '../lib/api.ts';
-import { formatDate } from '../lib/dates.ts';
-import { cataloguePath, filmPath, memberPath } from '../lib/routes.ts';
+import { cataloguePath, filmPath } from '../lib/routes.ts';
 import type { HomeFilm, HomeResponse } from '../types/cinema.ts';
 import { AppLink } from './AppLink.tsx';
 import { FilmPoster } from './FilmPoster.tsx';
@@ -34,7 +33,7 @@ export function HomeView({ onNavigate, onOpenFilm }: HomeViewProps) {
         if (active) setHome(response);
       })
       .catch((err) => {
-        if (active) setError(err instanceof Error ? err.message : 'Unable to load the latest reviews.');
+        if (active) setError(err instanceof Error ? err.message : 'Unable to load the home page.');
       });
     return () => { active = false; };
   }, [attempt]);
@@ -88,82 +87,15 @@ export function HomeView({ onNavigate, onOpenFilm }: HomeViewProps) {
 
       {!home && error ? (
         <section role="alert" className="mt-10 p-6 sm:p-8 max-w-2xl bg-[#131720] border border-white/10 rounded-xl">
-          <h2 className="font-display text-2xl font-semibold text-white">Reviews didn’t load</h2>
+          <h2 className="font-display text-2xl font-semibold text-white">Films didn’t load</h2>
           <p className="mt-2 text-sm text-[#A1A1AA]">{error}</p>
           {retry}
         </section>
       ) : (
         <div className="pt-10 grid grid-cols-1 lg:grid-cols-12 gap-12">
-          <div className="min-w-0 lg:col-span-7 space-y-12">
-          <section aria-labelledby="latest-title">
-            <h2 id="latest-title" className="font-display text-2xl sm:text-3xl font-semibold text-white">Latest reviews</h2>
-            {!home ? (
-              <Placeholder rows={4} rowClass="h-32" label="Loading reviews" />
-            ) : home.reviewsUnavailable ? (
-              <div role="status" className="mt-5 p-6 bg-[#131720] border border-white/10 rounded-xl">
-                <p className="text-sm text-[#D4D4D8]">Reviews are temporarily unavailable. They’re safe, so please check back in a few minutes.</p>
-                {retry}
-              </div>
-            ) : home.latestReviews.length === 0 ? (
-              <div className="mt-5 p-6 bg-[#131720] border border-white/10 rounded-xl">
-                <p className="text-base font-medium text-white">No reviews yet. Be the first to write one.</p>
-                <p className="mt-1 text-sm text-[#A1A1AA]">Search for a film you know, or pick one from the list.</p>
-                <AppLink
-                  href={BROWSE_PATH}
-                  onNavigate={() => onNavigate(BROWSE_PATH)}
-                  className="mt-3 min-h-[44px] inline-flex items-center text-sm font-medium text-[#E5A00D] hover:text-[#F5B82E] hover:underline"
-                >
-                  Choose a film
-                </AppLink>
-              </div>
-            ) : (
-              <ul className="mt-2 divide-y divide-white/10">
-                {home.latestReviews.map((review) => (
-                  <li key={review.id}>
-                    <article className="py-6 flex gap-4 sm:gap-5">
-                      <PosterLink film={review.film} onOpenFilm={onOpenFilm} className="w-16 sm:w-20" />
-                      <div className="min-w-0 flex-1">
-                        <h3 className="font-display text-lg font-semibold leading-snug">
-                          <FilmLink film={review.film} onOpenFilm={onOpenFilm} />
-                          {review.film.releaseYear > 0 && (
-                            <span className="ml-2 text-sm font-normal text-[#A1A1AA] tabular-nums">{review.film.releaseYear}</span>
-                          )}
-                        </h3>
-                        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#A1A1AA]">
-                          <StarRatingDisplay rating={review.rating} />
-                          <span className="break-words min-w-0">
-                            by{' '}
-                            <AppLink
-                              href={memberPath(review.authorId)}
-                              onNavigate={() => onNavigate(memberPath(review.authorId))}
-                              className="inline-block py-2 -my-2 font-medium text-[#E4E4E7] hover:text-white hover:underline underline-offset-4 rounded-sm"
-                            >
-                              {review.authorName}
-                            </AppLink>
-                          </span>
-                          <span className="tabular-nums">{formatDate(review.updatedAt)}</span>
-                        </div>
-                        {review.headline && (
-                          <p className="mt-3 text-base font-semibold text-white leading-snug break-words">{review.headline}</p>
-                        )}
-                        {review.spoiler ? (
-                          <p className={`${review.headline ? 'mt-1.5' : 'mt-3'} text-sm text-[#A1A1AA]`}>
-                            <span className="text-xs font-semibold uppercase tracking-wider text-[#FCA5A5]">Contains spoilers</span>
-                            {' '}· Open the film to read it.
-                          </p>
-                        ) : (
-                          <p className={`${review.headline ? 'mt-1.5' : 'mt-3'} text-base text-[#E4E4E7] leading-relaxed break-words line-clamp-4`}>
-                            {review.comment}
-                          </p>
-                        )}
-                      </div>
-                    </article>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-          {home && home.mostReviewed.length > 0 && (
+          {/* Written reviews are read on each film's own page, so the home page shows only charts. */}
+          <div className="min-w-0 lg:col-span-7">
+            {home && !home.reviewsUnavailable && home.mostReviewed.length > 0 ? (
               <Chart title="Most rated">
                 {home.mostReviewed.map((film, index) => (
                   <ChartRow key={film.tmdbId} rank={index + 1} film={film} onOpenFilm={onOpenFilm}>
@@ -171,6 +103,30 @@ export function HomeView({ onNavigate, onOpenFilm }: HomeViewProps) {
                   </ChartRow>
                 ))}
               </Chart>
+            ) : (
+              <section>
+                <h2 className="font-display text-2xl font-semibold text-white">Most rated</h2>
+                {!home ? (
+                  <Placeholder rows={5} rowClass="h-16" label="Loading most rated films" />
+                ) : home.reviewsUnavailable ? (
+                  <div role="status" className="mt-5 p-6 bg-[#131720] border border-white/10 rounded-xl">
+                    <p className="text-sm text-[#D4D4D8]">Member ratings are temporarily unavailable. They’re safe, so please check back in a few minutes.</p>
+                    {retry}
+                  </div>
+                ) : (
+                  <div className="mt-5 p-6 bg-[#131720] border border-white/10 rounded-xl">
+                    <p className="text-base font-medium text-white">No ratings yet. Be the first to rate a film.</p>
+                    <p className="mt-1 text-sm text-[#A1A1AA]">Search for a film you know, or pick one from the list.</p>
+                    <AppLink
+                      href={BROWSE_PATH}
+                      onNavigate={() => onNavigate(BROWSE_PATH)}
+                      className="mt-3 min-h-[44px] inline-flex items-center text-sm font-medium text-[#E5A00D] hover:text-[#F5B82E] hover:underline"
+                    >
+                      Choose a film
+                    </AppLink>
+                  </div>
+                )}
+              </section>
             )}
           </div>
 

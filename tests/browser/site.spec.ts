@@ -242,7 +242,7 @@ test('a rating can stand alone, spoilers start hidden, and members vote and sort
   await expect(first).toContainText('A twist too far');
 });
 
-test('the home page leads from reviews to films, and new reviews appear on it', async ({ page }) => {
+test('the home page leads to films, and a new review appears on its film page, not the home page', async ({ page }) => {
   const id = test.info().project.name === 'phone' ? 50 : 51;
   const words = `Stayed with me for days (${id}).`;
   await open(page);
@@ -263,13 +263,18 @@ test('the home page leads from reviews to films, and new reviews appear on it', 
   await page.getByLabel('Written Review').fill(words);
   await page.getByRole('button', { name: 'Publish Review' }).click();
   await expect(page.getByRole('button', { name: 'Edit your rating' })).toBeVisible();
-
-  await page.getByRole('navigation', { name: 'Primary navigation' }).getByRole('link', { name: 'Home' }).click();
   const review = page.getByRole('article').filter({ hasText: words });
   await expect(review.getByText('Test Person')).toBeVisible();
-  await review.getByRole('link', { name: `Test Film ${id}` }).click();
-  await page.getByRole('button', { name: 'Back to Home' }).click();
-  await expect(review).toBeVisible();
+  await expect(review.getByText('Your review', { exact: true })).toBeVisible();
+
+  // Home shows charts only; what members write is read on each film's page.
+  const fresh = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/home');
+  await page.getByRole('navigation', { name: 'Primary navigation' }).getByRole('link', { name: 'Home' }).click();
+  await fresh;
+  await expect(page.getByRole('heading', { name: 'Most rated' })).toBeVisible();
+  await expect(page.getByRole('status', { name: 'Loading most rated films' })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Latest reviews' })).toHaveCount(0);
+  await expect(page.getByText(words)).toHaveCount(0);
 });
 
 test('signing in waits until the email address is confirmed', async ({ page, account, outside }) => {

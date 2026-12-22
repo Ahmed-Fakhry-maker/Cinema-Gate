@@ -67,7 +67,7 @@ Requires Node.js 24 LTS.
 
 ## Home page
 
-`/` shows the latest written reviews (the newest one for each of up to six films), the most rated films, and the top rated films on TMDB. A review marked as a spoiler shows its headline there, but its text only on the film page. `GET /api/home` is the same for everyone and cached for ten minutes per server instance; a review saved or removed on that instance refreshes it at once. If reviews or TMDB are unavailable, the page shows the other part.
+`/` shows the most rated films and the top rated films on TMDB. Written reviews are read on each film's own page, not on the home page. `GET /api/home` is the same for everyone and cached for ten minutes per server instance; a review saved or removed on that instance refreshes it at once. If reviews or TMDB are unavailable, the page shows the other part.
 
 ## Catalogue
 
