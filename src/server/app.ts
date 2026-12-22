@@ -12,18 +12,20 @@ import { upsertFilmFromTmdb } from './db.ts';
 import { createFilmChat } from './film-chat.ts';
 import { createFilmFinder, createHome } from './home.ts';
 import { createLocalReviews } from './local-reviews.ts';
+import { registerPages, type PageOptions } from './pages.ts';
 import { limitPerMinute } from './rate-limit.ts';
 import { createSqliteReportStore, parseReviewId, type ReportStore } from './reports.ts';
 import { createOptionalReader, withTimeout } from './resilience.ts';
 import {
   authorKey, emptyCounts, HEADLINE_MAX_LENGTH, isRating, parseCursor, parseMemberId, parseSort,
-  type RatingSummary, type ReviewStore, type VoteResult,
+  type IndexablePages, type RatingSummary, type ReviewStore, type VoteResult,
 } from './reviews.ts';
+import { filmPath, memberPath } from '../lib/routes.ts';
 import { createAutoWatchlistStore, type WatchlistStore } from './watchlist.ts';
 import { createTmdbClient, TmdbApiError, type TmdbClient, type TmdbMovieRecord } from './tmdb.ts';
 import {
   REPORT_REASONS,
-  type FilmDetail, type FilmRecommendation, type FilmSummary, type MemberPage, type ReportReason, type ReviewItem,
+  type FilmDetail, type FilmRecommendation, type FilmSummary, type MemberPage, type MemberProfile, type ReportReason, type ReviewItem,
   type User, type WatchlistEntry,
 } from '../types/cinema.ts';
 
@@ -39,6 +41,11 @@ const RECENT_SIGN_IN_SECONDS = 5 * 60;
 export const WATCHLIST_LIMIT = 500;
 /** How many films to fetch from TMDB at once for a watchlist, well inside TMDB's rate limit. */
 const TMDB_PARALLEL_FETCHES = 10;
+/** A film page asks TMDB once for the page itself and once for its details, so keep them for a while. */
+const FILM_DETAIL_TTL_MS = 10 * 60 * 1000;
+const FILM_DETAIL_CACHE_LIMIT = 500;
+/** The most films and members the sitemap lists; search engines accept 50,000 addresses in one. */
+const SITEMAP_LIMIT = 20_000;
 
 /**
  * Lets Vercel's network keep a copy of a response that is the same for everyone, so repeat visits cost
@@ -175,6 +182,8 @@ export function createApp(
     requestsPerMinute?: number;
     /** Changes one visitor may make a minute. Defaults to 30. */
     writesPerMinute?: number;
+    /** Serve the site's pages, robots.txt and sitemap too. Without it, only the API. */
+    pages?: PageOptions;
   },
 ): express.Express {
   const tmdb = options?.tmdbClient ?? createTmdbClient();
@@ -191,6 +200,15 @@ export function createApp(
   const localReviews = createLocalReviews(db);
   const findFilm = createFilmFinder(db, tmdb);
   const app = express();
+  // Pages come first: they carry the site's own security headers, not the API's.
+  if (options?.pages) {
+    registerPages(app, options.pages, {
+      film: describeFilm,
+      member: describeMember,
+      genres: async () => (await tmdb.getGenres()).map((genre) => genre.name),
+      listed: listIndexable,
+    });
+  }
   // Nothing from the API is kept by browsers or shared caches unless a route says it is the same for everyone.
   app.use('/api', (_req, res, next) => {
     res.set('Cache-Control', 'private, no-store');
@@ -253,11 +271,26 @@ export function createApp(
     }
   });
 
+  const filmDetails = new Map<number, { expiresAt: number; movie: Promise<TmdbMovieRecord> }>();
+
+  /** TMDB's details for a film, kept for a few minutes. Failures aren't kept. */
+  function getMovieDetail(tmdbId: number): Promise<TmdbMovieRecord> {
+    const cached = filmDetails.get(tmdbId);
+    if (cached && cached.expiresAt > Date.now()) return cached.movie;
+    if (filmDetails.size >= FILM_DETAIL_CACHE_LIMIT) filmDetails.clear();
+    const movie = tmdb.getMovieDetail(tmdbId);
+    filmDetails.set(tmdbId, { expiresAt: Date.now() + FILM_DETAIL_TTL_MS, movie });
+    movie.catch(() => {
+      if (filmDetails.get(tmdbId)?.movie === movie) filmDetails.delete(tmdbId);
+    });
+    return movie;
+  }
+
   async function ensureFilmRecord(slugOrId: string): Promise<{ dbFilmId: number; tmdbMovie?: TmdbMovieRecord } | null> {
     const numericId = Number(slugOrId);
     if (Number.isInteger(numericId) && numericId > 0) {
       try {
-        const tmdbMovie = await tmdb.getMovieDetail(numericId);
+        const tmdbMovie = await getMovieDetail(numericId);
         const dbFilmId = upsertFilmFromTmdb(db, tmdbMovie);
         return { dbFilmId, tmdbMovie };
       } catch (err) {
@@ -276,6 +309,54 @@ export function createApp(
 
     const existing = db.prepare('SELECT id FROM films WHERE slug = ?').get(slugOrId) as { id: number } | undefined;
     return existing ? { dbFilmId: existing.id } : null;
+  }
+
+  /** A film as stored here, with the ratings kept in SQLite (none when reviews live in Firestore). */
+  function readFilmRow(dbFilmId: number): StoredFilmRow | undefined {
+    return db.prepare(`
+      SELECT
+        f.id, f.tmdb_id, f.slug, f.title, f.release_year, f.genre, f.genres_json,
+        f.director, f.runtime_minutes, f.country, f.plot_brief, f.poster_url,
+        f.backdrop_url, f.tagline, f.tmdb_rating, f.tmdb_vote_count,
+        AVG(r.rating) AS average_rating,
+        COUNT(r.id) AS review_count
+      FROM films f
+      LEFT JOIN reviews r ON r.film_id = f.id
+      WHERE f.id = ?
+      GROUP BY f.id
+    `).get(dbFilmId) as StoredFilmRow | undefined;
+  }
+
+  /** What a film's page tells search engines. Null when there is no such film. */
+  async function describeFilm(slug: string): Promise<{ film: FilmSummary; ratingsKnown: boolean } | null> {
+    const resolved = await ensureFilmRecord(slug);
+    const row = resolved && readFilmRow(resolved.dbFilmId);
+    if (!row) return null;
+    const film = mapStoredFilmRow(row);
+    if (!reviewStore || row.tmdb_id === null) return { film, ratingsKnown: true };
+    const tmdbId = row.tmdb_id;
+    const summary = (await loadSummaries(reviewStore, [tmdbId])).get(tmdbId);
+    // Read just now, or recently enough to trust: an entry is kept even for films nobody rated.
+    const ratingsKnown = summaryCache.has(tmdbId);
+    return { film: { ...film, averageRating: summary?.averageRating ?? null, reviewCount: summary?.reviewCount ?? 0 }, ratingsKnown };
+  }
+
+  async function describeMember(id: string): Promise<MemberProfile | null> {
+    if (reviewStore) {
+      const memberId = parseMemberId(id);
+      return memberId ? reviewStore.getProfile(memberId) : null;
+    }
+    return /^[1-9]\d{0,9}$/.test(id) ? localReviews.getProfile(Number(id)) : null;
+  }
+
+  async function listIndexable(): Promise<Array<{ path: string; updated: string | null }>> {
+    const { films, members }: IndexablePages = reviewStore
+      ? await reviewStore.listIndexable(SITEMAP_LIMIT)
+      : localReviews.listIndexable(SITEMAP_LIMIT);
+    return [
+      ...films.map((film) => ({ path: filmPath(film.slug), updated: film.updatedAt })),
+      ...members.map((member) => ({ path: memberPath(member.id), updated: null })),
+    ];
   }
 
   /** Film keys the signed-in user saved; empty when storage is unreachable. */
@@ -598,22 +679,7 @@ export function createApp(
         return;
       }
 
-      const filmRow = db
-        .prepare(
-          `
-          SELECT
-            f.id, f.tmdb_id, f.slug, f.title, f.release_year, f.genre, f.genres_json,
-            f.director, f.runtime_minutes, f.country, f.plot_brief, f.poster_url,
-            f.backdrop_url, f.tagline, f.tmdb_rating, f.tmdb_vote_count,
-            AVG(r.rating) AS average_rating,
-            COUNT(r.id) AS review_count
-          FROM films f
-          LEFT JOIN reviews r ON r.film_id = f.id
-          WHERE f.id = ?
-          GROUP BY f.id
-        `,
-        )
-        .get(resolved.dbFilmId) as StoredFilmRow | undefined;
+      const filmRow = readFilmRow(resolved.dbFilmId);
 
       if (!filmRow) {
         res.status(404).json({ error: 'Movie not found.' });

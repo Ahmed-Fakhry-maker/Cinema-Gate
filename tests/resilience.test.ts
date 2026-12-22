@@ -52,6 +52,8 @@ function flakyStorage() {
     removeByAuthor: () => respond(summary),
     removeAll: () => respond([]),
     getMember: () => respond(null),
+    getProfile: () => respond(null),
+    listIndexable: () => respond({ films: [], members: [] }),
     isBlocked: () => respond(false),
     setBlocked: () => respond(null),
     listBlocked: () => respond([]),

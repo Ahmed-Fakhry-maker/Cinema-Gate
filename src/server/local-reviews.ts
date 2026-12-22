@@ -1,8 +1,8 @@
 import type { DatabaseSync } from 'node:sqlite';
-import type { BlockedMember, MemberPage, ReviewItem, ReviewSort } from '../types/cinema.ts';
+import type { BlockedMember, MemberPage, MemberProfile, ReviewItem, ReviewSort } from '../types/cinema.ts';
 import {
   countRatings, encodeCursor, REVIEW_PAGE_SIZE, summarizeRatings,
-  type FilmReviews, type RatingSummary, type ReviewCursor, type ReviewPage, type VoteResult,
+  type FilmReviews, type IndexablePages, type RatingSummary, type ReviewCursor, type ReviewPage, type VoteResult,
 } from './reviews.ts';
 
 interface LocalReviewRow {
@@ -53,6 +53,17 @@ function mapReview(row: LocalReviewRow, isOwner: boolean): ReviewItem {
 
 /** Reviews kept in SQLite, for running without Firestore. A rating without text has an empty comment. */
 export function createLocalReviews(db: DatabaseSync) {
+  /** A member's name and counts, without reviews. Null if there is no such member. */
+  function getProfile(memberId: number): MemberProfile | null {
+    const user = db.prepare('SELECT id, name FROM users WHERE id = ?').get(memberId) as { id: number; name: string } | undefined;
+    if (!user) return null;
+    const stats = db.prepare(`
+      SELECT COUNT(*) AS ratings, COALESCE(SUM(comment <> ''), 0) AS reviews, MIN(created_at) AS since
+      FROM reviews WHERE user_id = ?
+    `).get(memberId) as { ratings: number; reviews: number; since: string | null };
+    return { id: user.id, name: user.name, since: stats.since, ratingCount: Number(stats.ratings), reviewCount: Number(stats.reviews) };
+  }
+
   function summarize(filmId: number): RatingSummary {
     const row = db.prepare('SELECT COALESCE(SUM(rating), 0) AS sum, COUNT(*) AS count FROM reviews WHERE film_id = ?')
       .get(filmId) as { sum: number; count: number };
@@ -153,12 +164,8 @@ export function createLocalReviews(db: DatabaseSync) {
 
     /** A member's profile and a page of their reviews with text, newest first. Null if there is no such member. */
     getMember(memberId: number, cursor?: ReviewCursor): MemberPage | null {
-      const user = db.prepare('SELECT id, name FROM users WHERE id = ?').get(memberId) as { id: number; name: string } | undefined;
-      if (!user) return null;
-      const stats = db.prepare(`
-        SELECT COUNT(*) AS ratings, COALESCE(SUM(comment <> ''), 0) AS reviews, MIN(created_at) AS since
-        FROM reviews WHERE user_id = ?
-      `).get(memberId) as { ratings: number; reviews: number; since: string | null };
+      const member = getProfile(memberId);
+      if (!member) return null;
       const rows = db.prepare(`
         SELECT * FROM (
           SELECT r.id, r.film_id, r.rating, r.headline, r.comment, r.spoiler, r.created_at, r.updated_at,
@@ -179,16 +186,29 @@ export function createLocalReviews(db: DatabaseSync) {
       const page = rows.slice(0, REVIEW_PAGE_SIZE);
       const last = page.at(-1);
       return {
-        member: {
-          id: user.id, name: user.name, since: stats.since,
-          ratingCount: Number(stats.ratings), reviewCount: Number(stats.reviews),
-        },
+        member,
         reviews: page.map((row) => ({
           ...mapReview(row, false),
           film: { tmdbId: row.film_key, slug: row.slug, title: row.title, releaseYear: row.release_year, posterUrl: row.poster_url },
         })),
         nextCursor: rows.length > page.length && last ? encodeCursor({ value: last.updated_at, id: String(last.id) }) : null,
       };
+    },
+
+    getProfile,
+
+    /** Films members rated and members who wrote reviews, most first. */
+    listIndexable(limit: number): IndexablePages {
+      const films = db.prepare(`
+        SELECT f.slug, MAX(CASE WHEN r.comment <> '' THEN r.updated_at END) AS updated_at
+        FROM reviews r JOIN films f ON f.id = r.film_id
+        GROUP BY f.id ORDER BY COUNT(*) DESC, f.id LIMIT ?
+      `).all(limit) as Array<{ slug: string; updated_at: string | null }>;
+      const members = db.prepare(`
+        SELECT user_id AS id FROM reviews WHERE comment <> ''
+        GROUP BY user_id ORDER BY COUNT(*) DESC, user_id LIMIT ?
+      `).all(limit) as Array<{ id: number }>;
+      return { films: films.map((film) => ({ slug: film.slug, updatedAt: film.updated_at })), members: members.map(({ id }) => ({ id })) };
     },
 
     isBlocked(userId: number | string): boolean {

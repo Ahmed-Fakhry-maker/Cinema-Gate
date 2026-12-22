@@ -27,3 +27,18 @@ export function limitPerMinute(limit: number) {
     message: { error: 'Too many requests. Please wait a minute and try again.', code: 'RATE_LIMITED' },
   });
 }
+
+/** Counts like `limitPerMinute`, but lets every request through, marking those past the limit `res.locals.overLimit`. */
+export function markPerMinute(limit: number) {
+  return rateLimit({
+    windowMs: 60_000,
+    limit,
+    standardHeaders: false,
+    legacyHeaders: false,
+    keyGenerator: clientKey,
+    handler: (_req, res, next) => {
+      res.locals.overLimit = true;
+      next();
+    },
+  });
+}

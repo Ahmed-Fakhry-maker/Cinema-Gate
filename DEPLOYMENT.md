@@ -2,9 +2,12 @@
 
 ## Vercel movie browsing
 
-`vercel.json` builds the Vite frontend and routes `/api/*` to the Express
-function exported by `api/index.ts`. API routes take precedence over the SPA
-fallback, including direct movie URLs. Use Node.js 24 (as required by
+`vercel.json` builds the Vite frontend and routes `/api/*`, and every other
+address without a file, to the Express function exported by `api/index.ts`. The
+function sends each page with its own title and description, plus `robots.txt`
+and `sitemap.xml` (see "Search engines and link previews" in the README). After a
+release, check that a film page's source shows its title and that
+`/sitemap.xml` loads. Use Node.js 24 (as required by
 `package.json`) and set `TMDB_API_KEY` in Vercel's Production and Preview
 environment variables, then redeploy. Do not expose this key with a `VITE_` prefix.
 Set `FIREBASE_PROJECT_ID` to `cinema-gate-a0d5f` and authorize the deployed

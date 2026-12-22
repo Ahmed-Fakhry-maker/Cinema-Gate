@@ -15,6 +15,7 @@ import { applyAnalyticsChoice, savedAnalyticsChoice } from './lib/analytics.ts';
 import { api } from './lib/api.ts';
 import { useNavigation, useScrollRestoration } from './lib/navigation.ts';
 import { cataloguePath, filmPath, parseCatalogueQuery, parseRoute, type CatalogueQuery } from './lib/routes.ts';
+import { catalogueName, pageTitle as titleFor } from './lib/titles.ts';
 import type { FilmSummary } from './types/cinema.ts';
 
 const SEARCH_DELAY_MS = 350;
@@ -133,9 +134,6 @@ function CinemaAppShell() {
     else navigate(cataloguePath(query));
   };
 
-  const catalogueTitle = appliedQuery ? `“${appliedQuery}”`
-    : selectedGenre !== 'All' ? `${selectedGenre} Movies`
-    : sortBy === 'rating' ? 'Top Rated Movies' : '';
   // Extras wait until the films and their first images are in, so they don't slow them down.
   const [settled, setSettled] = useState(false);
   useEffect(() => {
@@ -155,15 +153,15 @@ function CinemaAppShell() {
   }, []);
 
   const moderating = route.view === 'moderation' && user?.moderator;
-  const pageTitle = route.view === 'watchlist' ? 'Your Watchlist'
+  const pageName = route.view === 'watchlist' ? 'Your Watchlist'
     : route.view === 'privacy' ? 'Privacy'
     : moderating ? 'Reported Reviews'
     : route.view === 'not-found' ? 'Page not found'
-    : route.view === 'catalogue' ? catalogueTitle || 'Browse Films' : '';
+    : route.view === 'catalogue' ? catalogueName({ q: appliedQuery, genre: selectedGenre, sort: sortBy }) : '';
   useEffect(() => {
     // Film and member pages set their own title once they load.
-    document.title = pageTitle ? `${pageTitle} – Cinema Gate` : 'Cinema Gate – Film Reviews and Ratings';
-  }, [pageTitle, entry.pathname]);
+    document.title = titleFor(pageName);
+  }, [pageName, entry.pathname]);
 
   const handleToggleWatchlist = useCallback(
     async (film: FilmSummary) => {

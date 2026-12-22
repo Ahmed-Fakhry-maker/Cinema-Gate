@@ -418,6 +418,14 @@ it('builds member profiles from stored ratings once, keeps them up to date, and 
     assert.deepEqual(page.member, { id: elena, name: 'Elena Rostova', since: '2026-12-01T00:00:00.000Z', ratingCount: 2, reviewCount: 1 });
     assert.deepEqual(page.reviews.map((r: { comment: string; film: { title: string } }) => [r.comment, r.film.title]), [['Loud.', 'Fight Club']]);
     assert.ok(!JSON.stringify(page).includes('uid-elena'), 'account ids stay on the server');
+    // What pages and the sitemap read, with single-field orders only.
+    const store = createFirestoreReviewStore(firestore);
+    assert.deepEqual(await store.getProfile(elena), page.member);
+    assert.equal(await store.getProfile('0'.repeat(64)), null);
+    const indexable = await store.listIndexable(10);
+    assert.deepEqual(indexable.films.sort((a, b) => a.slug.localeCompare(b.slug)),
+      [{ slug: '27205', updatedAt: null }, { slug: '550', updatedAt: '2026-12-01T00:00:00.000Z' }]);
+    assert.deepEqual(indexable.members, [{ id: elena }]);
     assert.equal((await call('/api/auth/me', ELENA)).body.user.memberId, elena);
     assert.equal((await call(`/api/members/${'0'.repeat(64)}`)).status, 404);
     assert.equal((await call('/api/members/uid-elena')).status, 404);
@@ -460,6 +468,7 @@ it('builds member profiles from stored ratings once, keeps them up to date, and 
     assert.deepEqual((await call('/api/moderation/blocked', MARCUS)).body.blocked.map((m: { name: string }) => m.name), ['Elena Rostova']);
     assert.equal((await call('/api/account', ELENA, 'DELETE')).status, 200);
     assert.deepEqual(Object.keys((await firestore.collection('members').doc(elena).get()).data()!).sort(), ['blocked', 'blockedAt']);
+    assert.deepEqual(await store.listIndexable(10), { films: [], members: [] }, 'nothing left to list');
     assert.equal((await call(`/api/members/${elena}`)).status, 404);
     assert.equal((await call('/api/films/550/review', ELENA, 'PUT', { rating: 9 })).status, 403);
     assert.equal((await call(block, MARCUS, 'DELETE')).status, 200);
