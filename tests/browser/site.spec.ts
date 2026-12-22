@@ -242,7 +242,7 @@ test('a rating can stand alone, spoilers start hidden, and members vote and sort
   await expect(first).toContainText('A twist too far');
 });
 
-test('the home page leads to films, and a new review appears on its film page, not the home page', async ({ page }) => {
+test('the home page leads to films, and a new rating and review appear on its film page, not the home page', async ({ page }) => {
   const id = test.info().project.name === 'phone' ? 50 : 51;
   const words = `Stayed with me for days (${id}).`;
   await open(page);
@@ -266,13 +266,15 @@ test('the home page leads to films, and a new review appears on its film page, n
   const review = page.getByRole('article').filter({ hasText: words });
   await expect(review.getByText('Test Person')).toBeVisible();
   await expect(review.getByText('Your review', { exact: true })).toBeVisible();
+  await expect(page.getByText('1 rating', { exact: true })).toBeVisible();
 
-  // Home shows charts only; what members write is read on each film's page.
+  // Home shows only TMDB's chart; members' ratings and reviews are on each film's page.
   const fresh = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/home');
   await page.getByRole('navigation', { name: 'Primary navigation' }).getByRole('link', { name: 'Home' }).click();
   await fresh;
-  await expect(page.getByRole('heading', { name: 'Most rated' })).toBeVisible();
-  await expect(page.getByRole('status', { name: 'Loading most rated films' })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Top rated on TMDB' })).toBeVisible();
+  await expect(page.getByRole('status', { name: 'Loading top rated films' })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Most rated' })).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'Latest reviews' })).toHaveCount(0);
   await expect(page.getByText(words)).toHaveCount(0);
 });
