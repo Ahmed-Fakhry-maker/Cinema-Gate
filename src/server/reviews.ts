@@ -42,6 +42,12 @@ export interface ReviewHighlights {
   mostReviewed: Array<RatingSummary & { filmKey: number; title: string }>;
 }
 
+/** What search engines are told about: films members rated and members who wrote reviews, most first. */
+export type IndexablePages = {
+  films: Array<{ slug: string; updatedAt: string | null }>;
+  members: Array<{ id: number | string }>;
+};
+
 export type VoteResult = { status: 'saved'; helpful: number; voted: boolean } | { status: 'own' } | { status: 'missing' };
 
 /** A member's public page. The caller looks up each film; `title` is what it was called when reviewed. */
@@ -69,6 +75,9 @@ export interface ReviewStore {
   removeAll(uid: string): Promise<number[]>;
   /** A member's profile and a page of their reviews with text, newest first. Null if there is no such member. */
   getMember(memberId: string, cursor?: ReviewCursor): Promise<MemberReviews | null>;
+  /** A member's name and counts, without reviews. Null if there is no such member. */
+  getProfile(memberId: string): Promise<MemberProfile | null>;
+  listIndexable(limit: number): Promise<IndexablePages>;
   /** A moderator stopped this person from rating, reviewing, voting and reporting. */
   isBlocked(uid: string): Promise<boolean>;
   /**
@@ -188,6 +197,11 @@ type StoredMember = {
   blocked?: boolean; blockedAt?: string;
 };
 const MEMBERS_VERSION = 1;
+
+function toProfile(id: string, member: StoredMember | undefined): MemberProfile | null {
+  if (!member?.name) return null;
+  return { id, name: member.name, since: member.since ?? null, ratingCount: member.ratingCount ?? 0, reviewCount: member.reviewCount ?? 0 };
+}
 
 /**
  * Builds every member's profile from the ratings already stored, once. From then on each save and removal
@@ -554,16 +568,13 @@ export function createFirestoreReviewStore(db: Firestore): ReviewStore {
       let query = ref.collection('reviews').orderBy('updatedAt', 'desc').orderBy(FieldPath.documentId(), 'desc');
       if (cursor) query = query.startAfter(cursor.value, cursor.id);
       const [memberDoc, listed] = await Promise.all([ref.get(), query.limit(REVIEW_PAGE_SIZE + 1).get()]);
-      const member = memberDoc.data() as StoredMember | undefined;
-      if (!member?.name) return null;
+      const member = toProfile(memberId, memberDoc.data() as StoredMember | undefined);
+      if (!member) return null;
       const page = listed.docs.slice(0, REVIEW_PAGE_SIZE);
       const docs = page.length ? await db.getAll(...page.map((doc) => filmRef(Number(doc.id)).collection('reviews').doc(memberId))) : [];
       const last = page.at(-1);
       return {
-        member: {
-          id: memberId, name: member.name, since: member.since ?? null,
-          ratingCount: member.ratingCount ?? 0, reviewCount: member.reviewCount ?? 0,
-        },
+        member,
         reviews: docs.filter((doc) => doc.exists).map((doc) => {
           const data = doc.data() as StoredReview;
           return { review: toReview(doc.id, data, false), title: data.title };
@@ -571,6 +582,23 @@ export function createFirestoreReviewStore(db: Firestore): ReviewStore {
         nextCursor: listed.docs.length > page.length && last
           ? encodeCursor({ value: String(last.get('updatedAt')), id: last.id })
           : null,
+      };
+    },
+    async getProfile(memberId) {
+      await ready();
+      return toProfile(memberId, (await members.doc(memberId).get()).data() as StoredMember | undefined);
+    },
+    async listIndexable(limit) {
+      await ready();
+      // Single-field orders, which Firestore indexes by itself. Removed reviews can leave counts at 0.
+      const [films, people] = await Promise.all([
+        db.collection('filmReviews').orderBy('count', 'desc').limit(limit).select('count', 'lastReviewedAt').get(),
+        members.orderBy('reviewCount', 'desc').limit(limit).select('reviewCount').get(),
+      ]);
+      return {
+        films: films.docs.filter((doc) => Number(doc.get('count')) > 0)
+          .map((doc) => ({ slug: doc.id, updatedAt: (doc.get('lastReviewedAt') as string | undefined) ?? null })),
+        members: people.docs.filter((doc) => Number(doc.get('reviewCount')) > 0).map((doc) => ({ id: doc.id })),
       };
     },
     async isBlocked(uid) {

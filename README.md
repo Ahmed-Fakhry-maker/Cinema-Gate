@@ -113,6 +113,19 @@ Responses that are the same for everyone (`/api/home`, `/api/films`, `/api/films
 
 Everything personal is `private, no-store` and fetched separately: `GET /api/films/:id/mine` returns your own rating and the reviews you marked helpful, and `GET /api/watchlist/keys` returns the films you saved, read once per visit. A watchlist holds at most 500 films (`409 WATCHLIST_FULL`). When it loads, missing film details are fetched from TMDB ten at a time with one retry; a film that still fails is listed as "Film details unavailable" so it can be removed.
 
+## Search engines and link previews
+
+Every address without a file goes to the server (on Vercel, `vercel.json` rewrites it to the function). The server sends the built `index.html` with that page's own tags filled in between its `<!-- page-head -->` markers, so search engines and link previews (which don't run the site's JavaScript) see the right title, description, picture and address:
+
+- **Film pages:** the title and year, the plot, the backdrop for previews, and structured data (schema.org `Movie`). Once members have rated the film, its description and structured data include their average out of 10. TMDB's rating is never presented as the members'.
+- **Member pages:** the name and counts, as a schema.org `ProfilePage`. Pages without written reviews ask search engines not to list them.
+- **Missing films, members and addresses** answer `404` with `noindex`, while the site still shows its own message. Search results, the watchlist, moderation and made-up genres are `noindex` as well.
+- **`/sitemap.xml`** lists the main pages, every film members rated, and every member with written reviews (up to 20,000 of each). **`/robots.txt`** points to it; on preview deployments it asks search engines to stay away.
+
+Pages are kept by Vercel's network for up to an hour, film and member pages for five minutes, and a new release replaces them all. A page waits at most 2.5 seconds for TMDB or Firestore, then goes out with the site's general description and is kept for 30 seconds. The home page is a plain file, so the build fills in its tags (`vite.config.ts`). The page's address for search engines comes from `SITE_URL` if set, else the production address Vercel provides.
+
+On Vercel the function reads `dist/index.html`, which `includeFiles` bundles with it. If that file is missing, it fetches the same release's `/index.html` once instead. Locally, `npm run dev` fills in the tags too.
+
 ## Marquee chatbot
 
 Use **Ask Marquee** on any page for the top five films in a category. Marquee’s capital **M** uses Cinema Gate’s logo gold (`#E5A00D`), with the remaining letters in white. Try “top 5 comedies”, “top 5 sci-fi films”, or “top 5 in every category”; the category menu uses the website’s live genres. Each result links to its Cinema Gate film page and includes its TMDB rating and catalog overview.

@@ -4,6 +4,7 @@ import { useAuth } from '../context/AuthContext.tsx';
 import { api, ApiError } from '../lib/api.ts';
 import { formatDate } from '../lib/dates.ts';
 import { filmPath } from '../lib/routes.ts';
+import { memberName, pageTitle } from '../lib/titles.ts';
 import type { MemberPage, MemberReview } from '../types/cinema.ts';
 import { AppLink } from './AppLink.tsx';
 import { FilmPoster } from './FilmPoster.tsx';
@@ -58,7 +59,7 @@ export default function MemberView({ id, onOpenFilm, onBrowse }: MemberViewProps
   }, [id, own, authLoading, attempt]);
 
   useEffect(() => {
-    if (page) document.title = `${page.member.name}’s reviews – Cinema Gate`;
+    if (page) document.title = pageTitle(memberName(page.member.name));
   }, [page]);
 
   const loadMore = async () => {

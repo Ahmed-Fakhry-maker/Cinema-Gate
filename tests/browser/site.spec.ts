@@ -92,13 +92,25 @@ test('search finds a film and can be shared as a link', async ({ page }) => {
   await expect(films(page).getByRole('heading')).toHaveText('Spider Garden');
 });
 
-test('film pages open directly, and unknown addresses say so', async ({ page }) => {
-  await open(page, '/films/7');
+test('film pages open directly with their own title and description, and unknown addresses answer 404', async ({ page, request }) => {
+  await page.addInitScript(() => localStorage.setItem('cinema-gate-analytics', 'declined'));
+  const film = await page.goto('/films/7');
+  expect(film?.status()).toBe(200);
+  expect(film?.headers()['content-security-policy']).toContain("default-src 'self'");
   await expect(page.getByRole('heading', { level: 1, name: 'Spider Garden' })).toBeVisible();
-  await page.goto('/films/99999');
+  await expect(page).toHaveTitle('Spider Garden (1997) – Cinema Gate');
+  await expect(page.locator('meta[name="description"]')).toHaveAttribute('content', 'The story of film 7.');
+  expect(JSON.parse(await page.locator('script[type="application/ld+json"]').textContent() ?? '{}'))
+    .toMatchObject({ '@type': 'Movie', name: 'Spider Garden', dateCreated: '1997' });
+  expect((await page.goto('/films/99999'))?.status()).toBe(404);
   await expect(page.getByRole('heading', { name: 'Movie Unavailable' })).toBeVisible();
-  await page.goto('/no-such-page');
+  expect((await page.goto('/no-such-page'))?.status()).toBe(404);
   await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible();
+
+  const sitemap = await request.get('/sitemap.xml');
+  expect(sitemap.status()).toBe(200);
+  expect(await sitemap.text()).toContain('<loc>http://127.0.0.1:3300/browse?sort=rating</loc>');
+  expect(await (await request.get('/robots.txt')).text()).toContain('Sitemap: http://127.0.0.1:3300/sitemap.xml');
 });
 
 test('Watch trailer opens above ratings and reviews only when a trailer is available', async ({ page }) => {

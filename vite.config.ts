@@ -1,11 +1,19 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
-import {defineConfig} from 'vite';
+import {defineConfig, type Plugin} from 'vite';
+import {configuredSiteUrl, HOME_HEAD, renderHead, withHead} from './src/server/page-head.ts';
+
+// The home page is served as a plain file, so its search and link-preview tags go in at build time.
+// The server fills in the same markers for every other page.
+const homePageHead: Plugin = {
+  name: 'home-page-head',
+  transformIndexHtml: (html) => withHead(html, renderHead(HOME_HEAD, configuredSiteUrl(process.env))),
+};
 
 export default defineConfig(() => {
   return {
-    plugins: [react(), tailwindcss()],
+    plugins: [react(), tailwindcss(), homePageHead],
     resolve: {
       alias: {
         '@': path.resolve(import.meta.dirname, '.'),

@@ -1,6 +1,7 @@
 // Serves the built site with made-up films and accounts, behind the live site's security headers.
 import express from 'express';
 import { readFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createApp } from '../../src/server/app.ts';
 import { createDatabase } from '../../src/server/db.ts';
@@ -65,10 +66,12 @@ app.use((req, res, next) => {
   }
   next();
 });
+// Like Vercel: files first, then every other address gets a page from the server.
 app.use(express.static(path.join(root, 'dist')));
-app.get(/^\/(?!api(\/|$))/, (_req, res) => res.sendFile(path.join(root, 'dist/index.html')));
+const page = readFile(path.join(root, 'dist/index.html'), 'utf8');
 app.use(createApp(createDatabase(':memory:'), {
   tmdbClient,
+  pages: { template: () => page, lookupsPerMinute: 10_000 },
   moderatorEmails: ['moderator@example.com'],
   // Every test comes from this computer, so the whole run would share one visitor's limits.
   requestsPerMinute: 10_000,

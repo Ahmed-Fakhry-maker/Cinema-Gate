@@ -5,7 +5,8 @@
   "outputDirectory": "dist",
   "functions": {
     "api/index.ts": {
-      "maxDuration": 60
+      "maxDuration": 60,
+      "includeFiles": "dist/index.html"
     }
   },
   "headers": [
@@ -23,6 +24,6 @@
   "rewrites": [
     { "source": "/api/:path*", "destination": "/api" },
     { "source": "/__/auth/:path*", "destination": "https://cinema-gate-a0d5f.firebaseapp.com/__/auth/:path*" },
-    { "source": "/((?!api(?:/|$)).*)", "destination": "/index.html" }
+    { "source": "/((?!api(?:/|$)).*)", "destination": "/api" }
   ]
 }

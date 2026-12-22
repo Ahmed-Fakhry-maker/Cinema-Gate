@@ -7,6 +7,7 @@ import { api } from '../lib/api.ts';
 import { formatDate } from '../lib/dates.ts';
 import { tmdbImage } from '../lib/images.ts';
 import { memberPath } from '../lib/routes.ts';
+import { filmName, pageTitle } from '../lib/titles.ts';
 import type { FilmDetail, ReviewItem, ReviewSort } from '../types/cinema.ts';
 import { AppLink } from './AppLink.tsx';
 import { ConfirmDialog } from './ConfirmDialog.tsx';
@@ -122,7 +123,7 @@ export default function FilmDetailView({ slug, backLabel, onBack, onNavigate, on
   }, [slug]);
 
   useEffect(() => {
-    if (film) document.title = `${film.title}${film.releaseYear > 0 ? ` (${film.releaseYear})` : ''} – Cinema Gate`;
+    if (film) document.title = pageTitle(filmName(film.title, film.releaseYear));
   }, [film]);
 
   const handleLoadMoreReviews = async () => {
