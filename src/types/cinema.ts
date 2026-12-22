@@ -126,15 +126,9 @@ export interface FilmChatResponse {
 
 export type HomeFilm = Pick<FilmSummary, 'tmdbId' | 'slug' | 'title' | 'releaseYear' | 'posterUrl'>;
 
+/** The home page lists TMDB's chart only; members' reviews and ratings are on each film's own page. */
 export interface HomeResponse {
-  /** One review per film, newest first. Long ones are shortened, and the text of spoilers is left out. */
-  latestReviews: Array<Pick<ReviewItem, 'id' | 'rating' | 'headline' | 'comment' | 'spoiler' | 'updatedAt'> & {
-    authorName: string; authorId: ReviewItem['author']['id']; film: HomeFilm;
-  }>;
-  mostReviewed: Array<HomeFilm & Pick<FilmSummary, 'averageRating' | 'reviewCount'>>;
   topRated: Array<HomeFilm & Pick<FilmSummary, 'tmdbRating' | 'tmdbVoteCount'>>;
-  /** Review storage did not respond, so the lists of reviews are empty rather than known. */
-  reviewsUnavailable: boolean;
 }
 
 /** A member's public page. Ratings without text are counted, not listed. */
