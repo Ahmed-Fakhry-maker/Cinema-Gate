@@ -196,7 +196,7 @@ export function createApp(
   const isModerator = (req: AuthenticatedRequest) =>
     Boolean(req.user && req.email && moderatorEmails.has(req.email));
   const readOptional = createOptionalReader(options?.optionalReads);
-  const home = createHome(db, tmdb, reviewStore, readOptional, options?.optionalReads?.pauseMs);
+  const home = createHome(tmdb);
   const localReviews = createLocalReviews(db);
   const findFilm = createFilmFinder(db, tmdb);
   const app = express();
@@ -392,17 +392,16 @@ export function createApp(
     }));
   }
 
-  /** Call after a review changes, so its film's rating and the home page are read again. */
-  function forgetRatings(tmdbId?: number): void {
-    if (tmdbId !== undefined) summaryCache.delete(tmdbId);
-    home.clear();
+  /** Call after a review changes, so its film's rating is read again. */
+  function forgetRatings(tmdbId: number): void {
+    summaryCache.delete(tmdbId);
   }
 
-  // Home: latest reviews and charts, the same for everyone
+  // Home: TMDB's top rated films, the same for everyone
   app.get('/api/home', async (_req, res) => {
     try {
       const data = await home.get();
-      if (!data.reviewsUnavailable) shareResponse(res, 300);
+      shareResponse(res, 300);
       res.json(data);
     } catch (err) {
       handleApiError(res, err, 'Unable to load the home page.');
@@ -498,7 +497,6 @@ export function createApp(
         } else {
           db.prepare('DELETE FROM users WHERE id = ?').run(user!.id); // reviews go with it
         }
-        forgetRatings();
       })(), ACCOUNT_DELETION_TIMEOUT_MS);
       res.json({ ok: true });
     } catch (err) {
@@ -821,7 +819,6 @@ export function createApp(
       }
 
       const saved = localReviews.save(resolved.dbFilmId, userId, { rating, headline, comment, spoiler });
-      forgetRatings();
       res.json(saved);
     } catch (err) {
       handleApiError(res, err, 'Unable to save review.');
@@ -868,7 +865,6 @@ export function createApp(
       res.status(404).json({ error: 'No review found to delete.' });
       return;
     }
-    forgetRatings();
     res.json({ ok: true, ...summary });
   });
 
@@ -949,7 +945,6 @@ export function createApp(
         }
       } else {
         db.prepare('DELETE FROM reviews WHERE id = ?').run(Number(req.params.id));
-        forgetRatings();
       }
       res.json({ ok: true }); // already gone counts as done
     } catch (err) {
@@ -984,7 +979,6 @@ export function createApp(
         return;
       }
       for (const tmdbId of result.films) forgetRatings(tmdbId);
-      if (removeContent) forgetRatings();
       res.json({ ok: true });
     } catch (err) {
       handleApiError(res, err, blocked ? 'Unable to block this member.' : 'Unable to unblock this member.');

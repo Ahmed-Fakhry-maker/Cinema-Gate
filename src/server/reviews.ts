@@ -32,16 +32,6 @@ export type ReviewPage = { reviews: ReviewItem[]; nextCursor: string | null };
 /** Totals over every rating, and the newest page of reviews with text. */
 export type FilmReviews = RatingSummary & ReviewPage & { ratingCounts: RatingCounts; writtenCount: number };
 
-/** What the home page shows. `filmKey` is the film's TMDB id (its local id for old films without one). */
-export interface ReviewHighlights {
-  /** The newest review with text of each recently reviewed film, newest first. */
-  latest: Array<{
-    id: number | string; filmKey: number; title: string; rating: number; headline: string; comment: string;
-    spoiler: boolean; updatedAt: string; authorName: string; authorId: number | string;
-  }>;
-  mostReviewed: Array<RatingSummary & { filmKey: number; title: string }>;
-}
-
 /** What search engines are told about: films members rated and members who wrote reviews, most first. */
 export type IndexablePages = {
   films: Array<{ slug: string; updatedAt: string | null }>;
@@ -56,7 +46,6 @@ export type MemberReviews = {
 };
 
 export interface ReviewStore {
-  getHighlights(latestLimit: number, filmLimit: number): Promise<ReviewHighlights>;
   getFilmReviews(tmdbId: number): Promise<FilmReviews>;
   listPage(tmdbId: number, sort: ReviewSort, cursor?: ReviewCursor): Promise<ReviewPage>;
   /** The signed-in person's rating of a film, with or without text. */
@@ -401,34 +390,6 @@ export function createFirestoreReviewStore(db: Firestore): ReviewStore {
   }
 
   const store: ReviewStore = {
-    async getHighlights(latestLimit, filmLimit) {
-      await ready();
-      const films = db.collection('filmReviews');
-      const [recent, popular] = await Promise.all([
-        films.orderBy('lastReviewedAt', 'desc').limit(latestLimit).get(),
-        films.orderBy('count', 'desc').limit(filmLimit).get(),
-      ]);
-      // Starting from films needs no extra Firestore index. A film whose newest text was removed has none here.
-      const ids = [...new Set([...recent.docs, ...popular.docs].map((doc) => doc.id))];
-      const newest = (await Promise.all(ids.map(async (id) =>
-        (await films.doc(id).collection('reviews').orderBy('updatedAt', 'desc').limit(1).get()).docs,
-      ))).flat().map((doc) => ({ id: doc.id, data: doc.data() as StoredReview }));
-      const titles = new Map(newest.map(({ data }) => [data.tmdbId, data.title]));
-      return {
-        latest: newest
-          .sort((a, b) => b.data.updatedAt.localeCompare(a.data.updatedAt))
-          .slice(0, latestLimit)
-          .map(({ id, data }) => ({
-            id: `${data.tmdbId}:${id}`, authorId: id, filmKey: data.tmdbId, title: data.title, rating: data.rating,
-            headline: data.headline ?? '', comment: data.comment, spoiler: Boolean(data.spoiler),
-            updatedAt: data.updatedAt, authorName: data.authorName,
-          })),
-        mostReviewed: popular.docs.map((doc) => {
-          const { sum, count } = doc.data() as RatingTotals;
-          return { filmKey: Number(doc.id), title: titles.get(Number(doc.id)) ?? '', ...summarizeRatings(sum, count) };
-        }),
-      };
-    },
     async getFilmReviews(tmdbId) {
       await ready();
       const [first, summary] = await Promise.all([readPage(tmdbId, 'newest'), filmRef(tmdbId).get()]);

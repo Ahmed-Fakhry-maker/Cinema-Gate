@@ -188,13 +188,6 @@ it('shares reviews, saves, and recommendations across fresh server instances', {
     assert.equal(older.reviews[3].id, firstReview.id);
     assert.equal(older.nextCursor, null);
 
-    // The home page has one review per film, newest first, and counts every review.
-    const home = await (await request(1, '/api/home')).json();
-    assert.deepEqual(home.latestReviews.map((item: { comment: string }) => item.comment), ['review 23', 'Updated rating.']);
-    assert.equal(home.latestReviews[0].film.title, 'Inception');
-    assert.deepEqual(home.mostReviewed.map((item: { tmdbId: number; reviewCount: number }) => [item.tmdbId, item.reviewCount]), [[27205, 24], [550, 1]]);
-    assert.ok(!JSON.stringify(home).includes('uid-'), 'account ids stay on the server');
-
     // Reports count once per person, reach only moderators, and go when the review does.
     const reported = popular.reviews.find((review: { comment: string }) => review.comment === 'review 20');
     const reportUrl = `/api/reviews/${encodeURIComponent(reported.id)}/report`;
@@ -913,32 +906,18 @@ describe('Accounts and Moderation', () => {
 describe('Cinema Gate Core Flows', () => {
   const { db, apiFetch } = useApp();
 
-  it('shows the newest review of each film and the charts on the home page, and follows changes', async () => {
-    type Home = { latestReviews: Array<{ comment: string; authorName: string; film: { title: string } }>; mostReviewed: Array<{ title: string }>; topRated: unknown[] };
-    const getHome = async () => (await apiFetch('/api/home')).body as unknown as Home;
-    const write = (token: string, film: number, comment: string) =>
-      apiFetch(`/api/films/${film}/review`, { token, method: 'PUT', body: JSON.stringify({ rating: 4, comment }) });
-    const before = await getHome();
-    assert.deepEqual(before.latestReviews, []);
-    assert.equal(before.topRated.length, 2);
+  it('lists only TMDB’s top rated films on the home page, never members’ reviews or ratings', async () => {
+    const token = 'uid-home-a|home-a@cinemagate.example|Ana';
+    const review = '/api/films/550/review';
+    assert.equal((await apiFetch(review, { token, method: 'PUT', body: JSON.stringify({ rating: 4, comment: 'First thoughts.' }) })).status, 200);
 
-    const [first, second] = ['uid-home-a|home-a@cinemagate.example|Ana', 'uid-home-b|home-b@cinemagate.example|Ben'];
-    await write(first, 550, 'First thoughts.');
-    await write(second, 550, `Long one. ${'🎬'.repeat(400)}`);
-    await write(first, 27205, 'Dreamy.');
-    const after = await getHome();
-    assert.equal(after.latestReviews.length, 2, 'one review per film');
-    assert.deepEqual(after.latestReviews.map((item) => item.film.title).sort(), ['Fight Club', 'Inception']);
-    const long = after.latestReviews.find((item) => item.film.title === 'Fight Club')!;
-    assert.equal(long.authorName, 'Ben');
-    assert.ok(long.comment.endsWith('🎬…') && long.comment.length < 700);
-    assert.equal(after.mostReviewed[0].title, 'Fight Club');
-    assert.ok(!JSON.stringify(after).includes('@cinemagate.example'), 'addresses stay private');
+    const { status, body } = await apiFetch('/api/home');
+    assert.equal(status, 200);
+    assert.deepEqual(Object.keys(body), ['topRated']);
+    assert.equal((body.topRated as unknown[]).length, 2);
+    assert.ok(!/First thoughts|reviewCount|averageRating/.test(JSON.stringify(body)), 'reviews and ratings stay on film pages');
 
-    for (const [token, film] of [[first, 550], [second, 550], [first, 27205]] as const) {
-      assert.equal((await apiFetch(`/api/films/${film}/review`, { token, method: 'DELETE' })).status, 200);
-    }
-    assert.deepEqual((await getHome()).latestReviews, []);
+    assert.equal((await apiFetch(review, { token, method: 'DELETE' })).status, 200);
   });
 
   it('reports database readiness without authentication', async () => {
@@ -1255,13 +1234,6 @@ describe('Ratings out of 10, headlines, spoilers and helpful votes', () => {
     assert.equal(film.writtenReviewCount, 1);
     assert.deepEqual(film.reviews.map(({ rating, headline, spoiler, helpful }) => ({ rating, headline, spoiler, helpful })),
       [{ rating: 6, headline: 'Twist heavy', spoiler: true, helpful: 0 }]);
-
-    const home = (await apiFetch('/api/home')).body as {
-      latestReviews: Array<{ authorName: string; headline: string; comment: string; spoiler: boolean; rating: number }>;
-    };
-    assert.deepEqual(home.latestReviews.map(({ authorName, headline, comment, spoiler, rating }) => ({ authorName, headline, comment, spoiler, rating })),
-      [{ authorName: 'Ben', headline: 'Twist heavy', comment: '', spoiler: true, rating: 6 }],
-      'ratings alone stay off the home page, and spoilers stay on the film page');
   });
 
   it('counts a helpful vote once per person, never for your own review, and drops votes with the text', async () => {
@@ -1383,8 +1355,6 @@ describe('Member pages and blocking', () => {
     assert.ok(page.member.since);
     assert.deepEqual(page.reviews.map((review) => [review.comment, review.spoiler, review.film.title]), [['Loud and clever.', true, 'Fight Club']]);
     assert.ok(!/uid-|@/.test(JSON.stringify(page)), 'no account id or email');
-    const { latestReviews } = (await apiFetch('/api/home')).body as { latestReviews: Array<{ authorId: number }> };
-    assert.ok(latestReviews.some((review) => review.authorId === memberId));
 
     for (const id of ['999999', 'abc', '0', '1.5']) assert.equal((await apiFetch(`/api/members/${id}`)).status, 404, id);
     assert.equal((await apiFetch(`/api/members/${memberId}?cursor=nonsense`)).body.code, 'INVALID_CURSOR');

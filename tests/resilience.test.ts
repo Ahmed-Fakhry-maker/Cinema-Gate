@@ -24,7 +24,7 @@ type Mode = 'ok' | 'fails' | 'hangs';
 
 /** Storage whose health can be switched while the server runs. */
 function flakyStorage() {
-  const state = { mode: 'ok' as Mode, summaryReads: 0, homeReads: 0 };
+  const state = { mode: 'ok' as Mode, summaryReads: 0 };
   const respond = async <T>(value: T): Promise<T> => {
     if (state.mode === 'hangs') return new Promise<T>(() => undefined);
     // The code Firestore reports when the free daily quota runs out.
@@ -33,13 +33,6 @@ function flakyStorage() {
   };
   const summary = { averageRating: 4, reviewCount: 2 };
   const reviewStore: ReviewStore = {
-    getHighlights: () => {
-      state.homeReads++;
-      return respond({
-        latest: [{ id: '550:a', filmKey: 550, title: 'Fight Club', rating: 8, headline: '', comment: 'Loud.', spoiler: false, updatedAt: '2026-12-01T10:00:00.000Z', authorName: 'Elena', authorId: 'a' }],
-        mostReviewed: [{ filmKey: 550, title: 'Fight Club', ...summary }],
-      });
-    },
     getFilmReviews: () => respond({ ...summary, reviews: [], nextCursor: null, ratingCounts: countRatings([6, 10]), writtenCount: 0 }),
     listPage: () => respond({ reviews: [], nextCursor: null }),
     getUserReview: () => respond(null),
@@ -139,44 +132,36 @@ test('member ratings are cached, survive an outage, and refresh after a review c
   });
 });
 
-test('the home page is cached, keeps its charts during a storage outage, and refreshes after a review changes', async (t) => {
+test('the home page needs no review storage, and is cached', async (t) => {
   t.mock.method(console, 'error', () => undefined);
   const { state, ...stores } = flakyStorage();
   state.mode = 'fails';
-  await withApp(stores, async (get) => {
-    const outage = await get('/api/home');
-    assert.equal(outage.status, 200);
-    assert.equal(outage.body.reviewsUnavailable, true);
-    assert.equal(outage.body.topRated[0].title, 'Fight Club');
-
-    state.mode = 'ok';
-    await pause(80);
-    state.homeReads = 0;
+  let tmdbReads = 0;
+  const browseMovies: TmdbClient['browseMovies'] = (params) => { tmdbReads++; return tmdbClient.browseMovies(params); };
+  await withApp({ ...stores, tmdbClient: { ...tmdbClient, browseMovies } }, async (get) => {
     for (let index = 0; index < 4; index++) {
-      const { body } = await get('/api/home');
-      assert.equal(body.reviewsUnavailable, false);
-      assert.equal(body.latestReviews[0].film.releaseYear, 1999);
-      assert.equal(body.mostReviewed[0].reviewCount, 2);
+      const { status, body } = await get('/api/home');
+      assert.equal(status, 200);
+      assert.deepEqual(body, { topRated: [{ tmdbId: 550, slug: '550', title: 'Fight Club', releaseYear: 1999, posterUrl: '', tmdbRating: 8.4, tmdbVoteCount: 28000 }] });
     }
-    assert.equal(state.homeReads, 1);
-    assert.equal((await get('/api/films/550/review', { method: 'DELETE', ...signedIn })).status, 200);
-    await get('/api/home');
-    assert.equal(state.homeReads, 2);
+    assert.equal(tmdbReads, 1);
   });
 });
 
-test('the home page shows reviews when TMDB is down, and says so when there is nothing to show', async (t) => {
+test('the home page answers an error while TMDB is down, and recovers once it is back', async (t) => {
   t.mock.method(console, 'error', () => undefined);
-  const { state, ...stores } = flakyStorage();
-  const down = async () => { throw new TmdbApiError('TMDB_REQUEST_FAILED', 502, 'Down.'); };
-  await withApp({ ...stores, tmdbClient: { ...tmdbClient, browseMovies: down, getMovieDetail: down } }, async (get) => {
-    const { status, body } = await get('/api/home');
-    assert.equal(status, 200);
-    assert.deepEqual(body.topRated, []);
-    assert.deepEqual(body.latestReviews[0].film, { tmdbId: 550, slug: '550', title: 'Fight Club', releaseYear: 0, posterUrl: '' });
-    state.mode = 'fails';
-    await pause(80);
+  const { reviewStore, watchlistStore } = flakyStorage();
+  let up = false;
+  const browseMovies: TmdbClient['browseMovies'] = async (params) => {
+    if (!up) throw new TmdbApiError('TMDB_REQUEST_FAILED', 502, 'Down.');
+    return tmdbClient.browseMovies(params);
+  };
+  await withApp({ reviewStore, watchlistStore, tmdbClient: { ...tmdbClient, browseMovies } }, async (get) => {
     assert.equal((await get('/api/home')).status, 502);
+    up = true;
+    const { status, body } = await get('/api/home');
+    assert.equal(status, 200, 'a failure is not kept');
+    assert.equal(body.topRated[0].title, 'Fight Club');
   });
 });
 
