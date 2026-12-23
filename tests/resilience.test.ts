@@ -142,7 +142,7 @@ test('the home page needs no review storage, and is cached', async (t) => {
     for (let index = 0; index < 4; index++) {
       const { status, body } = await get('/api/home');
       assert.equal(status, 200);
-      assert.deepEqual(body, { topRated: [{ tmdbId: 550, slug: '550', title: 'Fight Club', releaseYear: 1999, posterUrl: '', tmdbRating: 8.4, tmdbVoteCount: 28000 }] });
+      assert.deepEqual(body, { topRated: [{ tmdbId: 550, slug: '550', title: 'Fight Club', releaseYear: 1999, posterUrl: '', backdropUrl: null, tmdbRating: 8.4, tmdbVoteCount: 28000 }] });
     }
     assert.equal(tmdbReads, 1);
   });

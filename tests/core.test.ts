@@ -914,7 +914,8 @@ describe('Cinema Gate Core Flows', () => {
     const { status, body } = await apiFetch('/api/home');
     assert.equal(status, 200);
     assert.deepEqual(Object.keys(body), ['topRated']);
-    assert.equal((body.topRated as unknown[]).length, 2);
+    const films = body.topRated as Array<{ backdropUrl: string | null }>;
+    assert.deepEqual(films.map((film) => film.backdropUrl), MOCK_MOVIES.map((movie) => movie.backdropUrl));
     assert.ok(!/First thoughts|reviewCount|averageRating/.test(JSON.stringify(body)), 'reviews and ratings stay on film pages');
 
     assert.equal((await apiFetch(review, { token, method: 'DELETE' })).status, 200);

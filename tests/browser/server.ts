@@ -25,8 +25,9 @@ const FILMS: TmdbMovieRecord[] = Array.from({ length: 130 }, (_, index) => {
     runtimeMinutes: 100,
     country: 'Testland',
     plotBrief: `The story of film ${id}.`,
-    posterUrl: `https://image.tmdb.org/t/p/w500/poster${id}.jpg`,
-    backdropUrl: `https://image.tmdb.org/t/p/w1280/backdrop${id}.jpg`,
+    // Film 3 has no wide still, and film 4 has no pictures at all.
+    posterUrl: id === 4 ? '' : `https://image.tmdb.org/t/p/w500/poster${id}.jpg`,
+    backdropUrl: id === 3 || id === 4 ? null : `https://image.tmdb.org/t/p/w1280/backdrop${id}.jpg`,
     tagline: null,
     tmdbRating: 7.5,
     tmdbVoteCount: 1000,

@@ -246,7 +246,7 @@ test('the home page leads to films, and a new rating and review appear on its fi
   const id = test.info().project.name === 'phone' ? 50 : 51;
   const words = `Stayed with me for days (${id}).`;
   await open(page);
-  await expect(page.getByRole('heading', { level: 1, name: 'Film reviews and ratings' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'What did you just watch?' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Top rated on TMDB' })).toBeVisible();
   await page.getByLabel('Find a film to review').fill(`Film ${id}`);
   await page.getByRole('button', { name: 'Search', exact: true }).click();
@@ -277,6 +277,75 @@ test('the home page leads to films, and a new rating and review appear on its fi
   await expect(page.getByRole('heading', { name: 'Most rated' })).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'Latest reviews' })).toHaveCount(0);
   await expect(page.getByText(words)).toHaveCount(0);
+});
+
+test('the top ten opens one gate at a time by mouse, touch and keyboard', async ({ page }) => {
+  const phone = test.info().project.name === 'phone';
+  await open(page);
+  const gates = page.getByRole('main').getByRole('listitem');
+  const gate = (rank: number) => page.locator(`main button[aria-label^="${rank}. "]`);
+  const expectOpen = async (rank: number) => {
+    await expect(gate(rank)).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.locator('main [aria-expanded="true"]')).toHaveCount(1);
+  };
+  await expect(gates).toHaveCount(10);
+  await expectOpen(1);
+  await expect(page.getByRole('link', { name: 'Rate this film: Test Film 1', exact: true })).toBeVisible();
+
+  if (phone) {
+    await gate(6).tap();
+    await expectOpen(6);
+    // The gate above closed, and this one is still fully on screen.
+    await expect(page.getByRole('link', { name: 'Test Film 6', exact: true })).toBeInViewport({ ratio: 1 });
+  } else {
+    await gate(6).hover();
+    await expectOpen(6);
+    // Resting the mouse there doesn't open the gates that slide past it.
+    await page.waitForTimeout(700);
+    await expectOpen(6);
+  }
+
+  await gate(2).focus();
+  await page.keyboard.press('Enter');
+  await expectOpen(2);
+  await expect(gate(2)).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('link', { name: 'Test Film 2', exact: true })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  await expect(gate(3)).toBeFocused();
+  await page.keyboard.press('Space');
+  await expectOpen(3);
+
+  // With no still, a gate shows the poster; with no poster either, it is plain with its title.
+  await expect(gates.nth(2).locator('img')).toHaveAttribute('src', /poster3/);
+  await expect(gates.nth(3).locator('img')).toHaveCount(0);
+  await gate(4).focus();
+  await page.keyboard.press('Enter');
+  await expectOpen(4);
+
+  await page.getByRole('link', { name: 'Rate this film: Test Film 4' }).click();
+  await expect(page).toHaveURL('/films/4');
+  await page.getByRole('button', { name: 'Back to Home' }).click();
+  await expectOpen(4);
+  await page.reload();
+  await expectOpen(1);
+});
+
+test('the home page says when films don’t load, and tries again', async ({ page }) => {
+  let answer: 'error' | 'empty' | 'films' = 'error';
+  await page.route('**/api/home', (route) => {
+    if (answer === 'error') return route.fulfill({ status: 502, json: { error: 'Down.' } });
+    return answer === 'empty' ? route.fulfill({ json: { topRated: [] } }) : route.fallback();
+  });
+  await open(page);
+  await expect(page.getByRole('heading', { name: 'Films didn’t load' })).toBeVisible();
+  answer = 'empty';
+  await page.getByRole('button', { name: 'Try Again' }).click();
+  await expect(page.getByText('Top rated films are temporarily unavailable.')).toBeVisible();
+  answer = 'films';
+  await page.getByRole('button', { name: 'Try Again' }).click();
+  await expect(page.getByRole('link', { name: 'Rate this film: Test Film 1', exact: true })).toBeVisible();
 });
 
 test('signing in waits until the email address is confirmed', async ({ page, account, outside }) => {

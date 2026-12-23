@@ -47,8 +47,8 @@ export function createHome(tmdb: TmdbClient) {
   async function load(): Promise<HomeResponse> {
     const { movies } = await tmdb.browseMovies({ sort: 'rating', page: 1 });
     return {
-      topRated: movies.slice(0, TOP_RATED_LIMIT).map(({ tmdbId, slug, title, releaseYear, posterUrl, tmdbRating, tmdbVoteCount }) =>
-        ({ tmdbId, slug, title, releaseYear, posterUrl, tmdbRating, tmdbVoteCount })),
+      topRated: movies.slice(0, TOP_RATED_LIMIT).map(({ tmdbId, slug, title, releaseYear, posterUrl, backdropUrl, tmdbRating, tmdbVoteCount }) =>
+        ({ tmdbId, slug, title, releaseYear, posterUrl, backdropUrl, tmdbRating, tmdbVoteCount })),
     };
   }
 

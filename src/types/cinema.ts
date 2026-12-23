@@ -128,7 +128,7 @@ export type HomeFilm = Pick<FilmSummary, 'tmdbId' | 'slug' | 'title' | 'releaseY
 
 /** The home page lists TMDB's chart only; members' reviews and ratings are on each film's own page. */
 export interface HomeResponse {
-  topRated: Array<HomeFilm & Pick<FilmSummary, 'tmdbRating' | 'tmdbVoteCount'>>;
+  topRated: Array<HomeFilm & Pick<FilmSummary, 'backdropUrl' | 'tmdbRating' | 'tmdbVoteCount'>>;
 }
 
 /** A member's public page. Ratings without text are counted, not listed. */

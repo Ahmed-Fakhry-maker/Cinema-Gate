@@ -69,6 +69,8 @@ Requires Node.js 24 LTS.
 
 `/` shows the top rated films on TMDB. Members' ratings and reviews are on each film's own page, not on the home page, so `GET /api/home` reads only TMDB, never review storage. It is the same for everyone and cached for ten minutes per server instance; a failed answer is not kept. If TMDB is unavailable, the page says so and offers to try again.
 
+The ten films are "gates" (`src/components/FilmGates.tsx`): one is always open on its still, which also lights the page. From 1024 px wide they stand side by side and open on hover, click or Enter; below that they are stacked and open on tap. A film with no still shows its poster, and with no poster a plain gate.
+
 ## Catalogue
 
 The list of films is at `/browse`. Old addresses such as `/?genre=Drama` lead there.
